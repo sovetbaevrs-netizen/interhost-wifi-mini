@@ -1,6 +1,7 @@
 """Bounded HTTPS measurement, SQLite retention, no router credentials transmitted."""
 import csv, sqlite3, time, threading
 from speed_servers import measure_best
+from ookla_engine import run_ookla
 from pathlib import Path
 from contextlib import closing
 from datetime import datetime
@@ -29,12 +30,21 @@ class History:
         with closing(self.connect()) as db, db:return db.execute('SELECT ts,down,up,latency,error,server FROM tests WHERE host=? ORDER BY ts DESC',(host,)).fetchall()
     def export(self,host,path):
         with open(path,'w',encoding='utf-8-sig',newline='') as f:
-            w=csv.writer(f,delimiter=';');w.writerow(['Дата','Загрузка Мбит/с','Отдача Мбит/с','HTTPS задержка мс','Ошибка','Сервер'])
+            w=csv.writer(f,delimiter=';');w.writerow(['Дата','Загрузка Мбит/с','Отдача Мбит/с','Задержка мс','Ошибка','Сервер'])
             for ts,d,u,l,e,s in self.detailed_rows(host):w.writerow([datetime.fromtimestamp(ts).isoformat(sep=' ',timespec='seconds'),d,u,l,e,s])
 
 
 def measure():
     return measure_best()[:3]
+
+def measure_provider(mode='auto', executable=''):
+    if mode == 'ookla':
+        return run_ookla(executable)
+    if mode == 'auto' and executable:
+        try:return run_ookla(executable)
+        except Exception:pass
+    d,u,l,server=measure_best(allow_cloudflare=False)
+    return d,u,l,'LibreSpeed • '+server
 
 class Monitor:
     def __init__(self,history,notify):self.history=history;self.notify=notify;self.running=False;self.last={};self.history.prune()
@@ -43,13 +53,13 @@ class Monitor:
         if host not in self.last:
             rows=self.history.rows(host);self.last[host]=rows[0][0] if rows else 0
         return not self.running and now-self.last[host]>=INTERVAL
-    def start(self,host):
+    def start(self,host,mode='auto',executable=''):
         if self.running:return False
         self.running=True;self.last[host]=time.time()
         def worker():
             try:
-                try:d,u,l,server=measure_best();e=''
-                except Exception as exc:d=u=l=None;server='';e='Ошибка замера: '+type(exc).__name__
+                try:d,u,l,server=measure_provider(mode,executable);e=''
+                except Exception as exc:d=u=l=None;server='';e='Ошибка замера: '+(str(exc) if isinstance(exc,(ValueError,ConnectionError)) else type(exc).__name__)
                 self.history.add(host,d,u,l,e,server=server)
                 self.notify(host,e or f'↓ {d}  ↑ {u} Мбит/с · {server}')
             except Exception:self.notify(host,'Ошибка записи журнала скорости')

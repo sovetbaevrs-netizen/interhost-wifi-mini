@@ -171,8 +171,13 @@ def shortlist(servers, ping=ping_server, probe=None):
     ranked.sort(key=lambda x: (-x[0], x[1]))
     return [(server, latency) for _, latency, server in ranked]
 
-def measure_best():
-    ranked = shortlist(candidates())
+def measure_best(allow_cloudflare=True):
+    servers = candidates()
+    if not allow_cloudflare:
+        servers = [s for s in servers if not s.cloudflare]
+    if not servers:
+        raise ConnectionError('Каталог LibreSpeed недоступен')
+    ranked = shortlist(servers)
     # One fallback if the selected server fails during the actual test.
     for server, latency in ranked[:2]:
         try:
