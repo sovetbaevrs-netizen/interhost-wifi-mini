@@ -13,8 +13,9 @@ import control_api as api
 from router import RouterError,local_address
 
 from v6_views import ViewsV6
+from views_v61 import Views61
 
-class Dashboard(ViewsV6):
+class Dashboard(Views61,ViewsV6):
     def __init__(self,app,embedded=False):
         self.app=app;self.embedded=embedded;self.window=w=app.root if embedded else app.dialog();self.nodes=[];self.candidates=[];self.radios={};self.mesh_mac=None;self.wifi_data=None;self.client_map={};self.refresh_plan=RefreshPlan();self.diag_busy=False;self.diag_serial=0;self.cache={};self.last_draw={};self.over_data={};self.traffic_rows=[];self.live_rows=[];self.over_test_rows=[];self.over_draw_pending=None;self.connection_rows=[]
         if not embedded:w.title('INTERHOST NETWORK PRO');w.geometry('900x620');w.minsize(780,510)
@@ -47,7 +48,8 @@ class Dashboard(ViewsV6):
             if t:self.fill(t,[])
         self.client_filter.set('Все');self.update_clients();self.update_speed();self.topology_data=None;self.topo_canvas.delete('all')
         self.over_data={};self.traffic_rows=[];self.rate_unit.set(self.app.cfg.get('rate_unit','bit/s'));self.fill(self.traffic,[]);self.traffic_summary.set('Ожидание данных');self.render_over();self.draw_traffic()
-        for t in (self.over,self.security_text,self.diag):self.showtext(t,'Данные нового роутера будут загружены автоматически.')
+        for t in (self.over,self.security_text,self.sec_detail,self.diag):self.fill(t,[])
+        self.security_summary.set('Ожидание данных');self.diag_summary.set('Ожидание проверки')
         self.refresh_logs();self.refresh_children();self.refresh_plan.select(self.current_page(),time.monotonic(),True);self.auto_refresh()
     def exists(self):return bool(self.base.winfo_exists())
     def tick(self):
@@ -86,7 +88,7 @@ class Dashboard(ViewsV6):
             'Mesh':(api.topology,self.load_mesh),
             'Топология':(api.topology,self.draw_topology),
             'Трафик':(self.read_traffic,self.show_traffic),
-            'Безопасность':(api.wifi_info,self.security_report),
+            'Безопасность':(self.read_security,self.security_report),
             'Система':(lambda r:pro.read_sections(r,[('Система','misystem/status'),('LAN','xqnetwork/lan_info'),('DHCP','xqnetwork/lan_dhcp'),('WAN','xqnetwork/wan_info')]),self.show_system)}
         if page not in jobs:p.accepted(now);return
         fn,cb=jobs[page];generation=p.generation;router=a.router
@@ -108,7 +110,7 @@ class Dashboard(ViewsV6):
         checks=a.watchdog.history.rows(a.cfg['host']);self.connection_rows=checks;recent=[x for x in checks if x[0]>=time.time()-86400];summary=f' • TCP доступен: {100*sum(x[2]==1 for x in recent)/len(recent):.1f}% проверок за 24 ч' if recent else '';self.over_health.set((smart.health_text(health) if health else 'Проверка связи: ожидается первый замер')+summary)
         self.over_identity.set(f"{a.cfg['host']}  •  {hw.get('platform','Модель не передана')}  •  прошивка {hw.get('version','—')}  •  работает {tm.duration(status.get('upTime'))}")
         clean_status={k:v for k,v in status.items() if k not in ('dev','list')};details=dict(self.over_data);details['Система']=clean_status
-        self.showtext(self.over,details if self.over_data else 'Данные роутера будут считаны автоматически.');self.live_rows=a.live_history.rows(a.cfg['host'],2592000,unit);self.over_test_rows=tests;self.draw_over()
+        self.show_details(details);self.live_rows=a.live_history.rows(a.cfg['host'],2592000,unit);self.over_test_rows=tests;self.draw_over()
     def schedule_over_draw(self):
         if self.over_draw_pending is not None:self.window.after_cancel(self.over_draw_pending)
         self.over_draw_pending=self.window.after(80,self.draw_over)
@@ -175,16 +177,16 @@ class Dashboard(ViewsV6):
         for i,title in enumerate(('Устройств','В сети','Блокировка','WAN ↓ сейчас','WAN ↑ сейчас','Тест ↓ последний','CPU','RAM')):
             v=tk.StringVar(value='—');self.over_metrics.append(v);f=ttk.Frame(metrics,style='Card.TFrame',padding=5);f.grid(row=i//4,column=i%4,sticky='nsew',padx=2,pady=2);metrics.columnconfigure(i%4,weight=1,uniform='metrics');ttk.Label(f,text=title,style='MutedCard.TLabel').pack(anchor='w');ttk.Label(f,textvariable=v,style='Card.TLabel',font=('Segoe UI',12,'bold')).pack(anchor='w')
         self.bar(p,[('Мини-пульт',a.open_mini),('Замер скорости',self.measure),('Мониторинг',self.watch_window),('Отчёты',self.report_window),('На весь экран',self.fullscreen)])
-        tabs=ttk.Notebook(p);tabs.pack(fill='both',expand=True,pady=5);chartpage=ttk.Frame(tabs,padding=4);detailpage=ttk.Frame(tabs,padding=4);qualitypage=ttk.Frame(tabs,padding=4);livepage=ttk.Frame(tabs,padding=4);tabs.add(livepage,text='LIVE • 60 сек.');tabs.add(chartpage,text='Графики');tabs.add(qualitypage,text='Качество связи');tabs.add(detailpage,text='Сведения WAN / LAN / DHCP');self.over=self.text(detailpage)
+        tabs=ttk.Notebook(p);tabs.pack(fill='both',expand=True,pady=5);chartpage=ttk.Frame(tabs,padding=4);detailpage=ttk.Frame(tabs,padding=4);qualitypage=ttk.Frame(tabs,padding=4);livepage=ttk.Frame(tabs,padding=4);tabs.add(livepage,text='LIVE • 60 сек.');tabs.add(chartpage,text='Графики');tabs.add(qualitypage,text='Качество связи');tabs.add(detailpage,text='WAN / WLAN / LAN / DHCP');self.detail_table(detailpage)
         ttk.Label(livepage,text='Текущая скорость WAN (точки по фактическим ответам API)',style='Muted.TLabel').pack(anchor='w');self.live_canvas=tk.Canvas(livepage,height=130,highlightthickness=0);self.live_canvas.pack(fill='both',expand=True);self.live_canvas.bind('<Configure>',lambda e:self.draw_live());ttk.Label(livepage,text='Нагрузка CPU / RAM',style='Muted.TLabel').pack(anchor='w');self.live_resource=tk.Canvas(livepage,height=110,highlightthickness=0);self.live_resource.pack(fill='both',expand=True);self.live_resource.bind('<Configure>',lambda e:self.draw_live());self.live_canvas.bind('<Double-1>',lambda e:self.big_graph('live'));self.live_resource.bind('<Double-1>',lambda e:self.big_graph('resources'))
         for attr,title in [('over_live','Текущий WAN-трафик (API, 1 точка/мин)'),('over_test','Замеры интернет-соединения (30 мин)'),('over_resource','Нагрузка роутера')]:
             f=ttk.Frame(chartpage);f.pack(fill='both',expand=True);ttk.Label(f,text=title,style='Muted.TLabel').pack(anchor='w');c=tk.Canvas(f,height=92,highlightthickness=0);c.pack(fill='both',expand=True);setattr(self,attr,c);c.bind('<Configure>',lambda e:self.schedule_over_draw())
         for attr,title in [('over_delay','Задержка HTTPS при тесте скорости'),('over_connection','Доступность (1 = ответ, 0 = нет ответа)')]:
             f=ttk.Frame(qualitypage);f.pack(fill='both',expand=True);ttk.Label(f,text=title,style='Muted.TLabel').pack(anchor='w');c=tk.Canvas(f,height=110,highlightthickness=0);c.pack(fill='both',expand=True);setattr(self,attr,c);c.bind('<Configure>',lambda e:self.schedule_over_draw())
-        self.showtext(self.over,'Данные WAN, LAN и DHCP загружаются автоматически.')
+        self.show_details({})
     def read_over(self,r):
         out={}
-        for label,ep in [('Система','misystem/status'),('WAN','xqnetwork/wan_info'),('LAN','xqnetwork/lan_info'),('DHCP','xqnetwork/lan_dhcp')]:
+        for label,ep in [('Система','misystem/status'),('WAN','xqnetwork/wan_info'),('WLAN','xqnetwork/wifi_detail_all'),('LAN','xqnetwork/lan_info'),('DHCP','xqnetwork/lan_dhcp')]:
             try:out[label]=api.clean(r.api(ep))
             except RouterError as e:out[label]=str(e)
         if isinstance(out.get('Система'),dict):
@@ -251,7 +253,7 @@ class Dashboard(ViewsV6):
             w=self.app.dialog(self.window);w.title('Клиенты узла');w.geometry('520x360');f=ttk.Frame(w,padding=8);f.pack(fill='both',expand=True);t=self.text(f);self.showtext(t,rows or 'Привязка клиентов к узлу не передана API. Это не означает, что клиентов нет. Используйте веб-панель узла.')
         self.work(read,show)
     def speed(self):
-        p=self.pages['Скорость'];a=self.app;self.auto=tk.BooleanVar(value=a.cfg.get('speed_auto',True));self.speed_summary=tk.StringVar(value='—');ttk.Label(p,textvariable=self.speed_summary,font=('Segoe UI',12,'bold')).pack(anchor='w');ttk.Checkbutton(p,text='Автоматический замер каждые 30 минут',variable=self.auto,command=self.auto_changed).pack(anchor='w');ttk.Label(p,text='Cloudflare • до 12 МБ/тест • измерение с этого ПК, не скорость тарифа.',wraplength=550).pack(anchor='w');self.graph=tk.Canvas(p,height=135,highlightthickness=0,bg='#18292D' if a.cfg['dark'] else '#FFFFFF');self.graph.pack(fill='x',pady=4);self.graph.bind('<Configure>',lambda e:self.draw_graph());self.st=self.table(p,[('date','Дата / время',145),('d','↓ Мбит/с',90),('u','↑ Мбит/с',90),('l','HTTPS мс',90),('e','Результат',180)]);self.bar(p,[('Замер сейчас',self.measure),('Экспорт CSV',self.export_speed),('Обновить',self.update_speed)]);self.speed_rows=[];self.speed_period=tk.StringVar(value='30 дней');period=ttk.Combobox(p,textvariable=self.speed_period,values=['24 часа','7 дней','30 дней'],state='readonly',width=12);period.pack(side='top',anchor='w',before=self.graph);period.bind('<<ComboboxSelected>>',lambda e:self.draw_graph())
+        p=self.pages['Скорость'];a=self.app;self.auto=tk.BooleanVar(value=a.cfg.get('speed_auto',True));self.speed_summary=tk.StringVar(value='—');ttk.Label(p,textvariable=self.speed_summary,font=('Segoe UI',12,'bold')).pack(anchor='w');ttk.Checkbutton(p,text='Автоматический замер каждые 30 минут',variable=self.auto,command=self.auto_changed).pack(anchor='w');ttk.Label(p,text='Cloudflare • 4 потока • около 145 МБ/тест (до 209 ГБ/30 дней). Результат с этого ПК.',wraplength=550).pack(anchor='w');self.graph=tk.Canvas(p,height=135,highlightthickness=0,bg='#18292D' if a.cfg['dark'] else '#FFFFFF');self.graph.pack(fill='x',pady=4);self.graph.bind('<Configure>',lambda e:self.draw_graph());self.st=self.table(p,[('date','Дата / время',145),('d','↓ Мбит/с',90),('u','↑ Мбит/с',90),('l','HTTPS мс',90),('e','Результат',180)]);self.bar(p,[('Замер сейчас',self.measure),('Экспорт CSV',self.export_speed),('Обновить',self.update_speed)]);self.speed_rows=[];self.speed_period=tk.StringVar(value='30 дней');period=ttk.Combobox(p,textvariable=self.speed_period,values=['24 часа','7 дней','30 дней'],state='readonly',width=12);period.pack(side='top',anchor='w',before=self.graph);period.bind('<<ComboboxSelected>>',lambda e:self.draw_graph())
     def auto_changed(self):self.app.cfg['speed_auto']=self.auto.get();self.app.persist()
     def measure(self):
         a=self.app
@@ -281,10 +283,10 @@ class Dashboard(ViewsV6):
         p=self.pages['Дети'];ttk.Label(p,text='Родительский контроль',font=('Segoe UI',14,'bold')).pack(anchor='w');self.child_text=self.text(p);self.bar(p,[('Отключить детей',lambda:a.group_action('Дети',False)),('Включить детей',lambda:a.group_action('Дети',True)),('Расписание',a.schedule_window),('Режимы',a.modes),('Изменить группы',lambda:self.select('Устройства')),('Обновить',self.refresh_children),('Правила уведомлений',self.watch_window)])
         p=self.pages['Трафик'];ttk.Label(p,text='Трафик устройств',font=('Segoe UI',14,'bold')).pack(anchor='w');self.traffic_summary=tk.StringVar(value='Ожидание данных');ttk.Label(p,textvariable=self.traffic_summary,wraplength=650).pack(anchor='w');line=ttk.Frame(p);line.pack(fill='x');ttk.Label(line,text='Единицы скорости API:').pack(side='left');self.rate_unit=tk.StringVar(value=a.cfg.get('rate_unit','bit/s'));cb=ttk.Combobox(line,textvariable=self.rate_unit,values=['bit/s','B/s'],width=8,state='readonly');cb.pack(side='left',padx=5);cb.bind('<<ComboboxSelected>>',lambda e:self.change_unit());ttk.Label(p,text='Счётчики объёма: накопительные, период неизвестен. Единицы скорости уточните по веб-панели.',style='Muted.TLabel',wraplength=600).pack(anchor='w');self.bar(p,[('Экспорт CSV',self.export_traffic),('История скорости',lambda:self.select('Скорость')),('Обновить',lambda:self.work(self.read_traffic,self.show_traffic))]);self.traffic_graph=tk.Canvas(p,height=125,highlightthickness=0);self.traffic_graph.pack(fill='x',pady=4);self.traffic_graph.bind('<Configure>',lambda e:self.draw_traffic());self.traffic_search=tk.StringVar();ttk.Entry(line,textvariable=self.traffic_search,width=13).pack(side='right');ttk.Label(line,text='Поиск:').pack(side='right',padx=3);self.traffic=self.table(p,[('name','Устройство',155),('ip','IP',115),('mac','MAC',135),('d','↓ Мбит/с',80),('u','↑ Мбит/с',80),('totald','Получено',100),('totalu','Отправлено',100),('online','Время в сети',100),('signal','Сигнал (API)',95),('status','Статус',85)]);self.traffic_search.trace_add('write',lambda *args:self.render_traffic_table());self.traffic_sort=('down',True)
         for k in ('name','ip','mac','d','u','totald','totalu','online','signal','status'):self.traffic.heading(k,command=lambda k=k:self.sort_traffic(k))
-        p=self.pages['Безопасность'];ttk.Label(p,text='Проверка настроек и устройств',font=('Segoe UI',14,'bold')).pack(anchor='w');self.security_text=self.text(p);self.bar(p,[('Проверить Wi-Fi',lambda:self.work(api.wifi_info,self.security_report)),('Устройства',lambda:self.select('Устройства')),('Настройки',a.settings),('Веб-панель',self.open_web)])
-        p=self.pages['Диагностика'];ttk.Label(p,text='Связь с роутером, DNS и интернетом',font=('Segoe UI',14,'bold')).pack(anchor='w');self.diag=self.text(p);self.bar(p,[('Проверить сеть',self.network_diag),('API без пароля',lambda:a.diagnose(a.cfg['host'])),('QoS',a.qos_check),('Инструменты',self.tools_window),('Мониторинг',self.watch_window),('Wi-Fi анализ',self.analyzer_window)])
-        p=self.pages['Журналы'];ttk.Label(p,text='События выбранного роутера',font=('Segoe UI',14,'bold')).pack(anchor='w');self.logs=self.text(p);self.bar(p,[('Обновить',self.refresh_logs),('Экспорт устройств CSV',self.export_devices),('История скорости',lambda:self.select('Скорость')),('Журнал связи',self.watch_window),('Отчёт',self.report_window)])
-        p=self.pages['Система'];self.bar(p,[('Копия настроек',self.backup),('VPN / DHCP / DNS',self.open_web),('Центр контроля',self.control_window)])
+        self.security_page(self.pages['Безопасность'])
+        self.diag_page(self.pages['Диагностика'])
+        self.journal_page(self.pages['Журналы'])
+        p=self.pages['Система'];self.bar(p,[('Копия настроек',self.backup),('LAN / DHCP / DNS',self.lan_window),('Центр контроля',self.control_window)])
     def draw_topology(self,data):
         self.topology_data=data;c=self.topo_canvas;c.delete('all');nodes=api.mesh_nodes(data);w=max(400,c.winfo_width());h=max(220,c.winfo_height());c.create_rectangle(w/2-90,12,w/2+90,60,fill='#016660',outline='');c.create_text(w/2,36,text='Сеть '+self.app.cfg['host'],fill='white');y=88
         for n in nodes:
@@ -320,14 +322,11 @@ class Dashboard(ViewsV6):
         def safe(v):return "'"+v if v.lstrip().startswith(('=','+','-','@')) else v
         with open(path,'w',encoding='utf-8-sig',newline='') as f:
             w=csv.writer(f,delimiter=';');w.writerow(['Имя','IP','MAC','Загрузка Мбит/с','Отдача Мбит/с','Получено байт','Отправлено байт','Время в сети сек','Статус']);w.writerows((safe(self.traffic_name(x)),safe(x['ip']),x['mac'],x['down'],x['up'],x['download'],x['upload'],x['online'],x['status']) for x in self.traffic_rows)
-    def security_report(self,data):
-        from network_v6 import duplicate_ips
-        self.showtext(self.security_text,{'Wi-Fi':[{'SSID':x.get('ssid'),'Защита':x.get('encryption','Неизвестно'),'Оценка':'Открытая сеть — проверьте настройки' if x.get('encryption')=='none' else 'Проверьте режим WPA2/WPA3'} for x in data.get('info',[]) if isinstance(x,dict)],'Возможные конфликты IP':duplicate_ips(self.app.rows) or 'Не обнаружены в списке активных устройств'})
     def network_diag(self,automatic=False):
         a=self.app;host=a.cfg['host']
         if self.diag_busy:return False
         self.diag_busy=True;self.diag_serial+=1;serial=self.diag_serial
-        if not automatic or not self.last_draw.get('Диагностика'):self.showtext(self.diag,'Проверка…')
+        if not automatic or not self.last_draw.get('Диагностика'):self.diag_summary.set('Проверка…')
         def worker():
             try:result=pro.diagnostics(host)
             except Exception:result='Не удалось завершить диагностику.'
@@ -335,10 +334,9 @@ class Dashboard(ViewsV6):
                 if not self.exists() or self.diag_serial!=serial:return
                 self.diag_busy=False
                 if a.cfg['host']==host:
-                    self.showtext(self.diag,result);self.last_draw['Диагностика']=time.time()
+                    self.show_diag(result);self.last_draw['Диагностика']=time.time()
             a.events.put(finish)
         threading.Thread(target=worker,daemon=True).start();return True
-    def refresh_logs(self):self.showtext(self.logs,'\n'.join(reversed(self.app.cfg['history'])) or 'Нет событий.')
     def export_devices(self):
         path=filedialog.asksaveasfilename(parent=self.window,defaultextension='.csv',initialfile='devices.csv',filetypes=[('CSV','*.csv')]);
         if path:

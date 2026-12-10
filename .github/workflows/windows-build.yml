@@ -1,0 +1,61 @@
+name: Сборка Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Установка зависимостей
+        run: python -m pip install -r requirements.txt -r requirements-build.txt
+      - name: Тестирование
+        run: python -m unittest discover -v
+      - name: Сборка EXE
+        run: >-
+          python -m PyInstaller --noconfirm --clean --onefile --windowed
+          --name INTERHOST_Network_Pro --icon wifi.ico
+          --hidden-import pystray._win32 --hidden-import keyring.backends.Windows
+          --collect-submodules keyring.backends --collect-data keyring --collect-submodules dns mini.py
+      - name: Сохранение EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: INTERHOST_Network_Pro-Windows
+          path: dist/INTERHOST_Network_Pro.exe
+          if-no-files-found: error
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: INTERHOST_Network_Pro-Windows
+          path: dist
+      - name: Публикация релиза
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/INTERHOST_Network_Pro.exe --repo "$GH_REPO" --clobber
+          else
+            gh release create "$TAG" dist/INTERHOST_Network_Pro.exe --repo "$GH_REPO" --verify-tag --title "INTERHOST Network Pro $TAG" --generate-notes
+          fi

@@ -20,6 +20,19 @@ def diagnostics(host):
         with socket.create_connection(('1.1.1.1',443),timeout=4):pass
         out['Интернет TCP']=f'{(time.monotonic()-t)*1000:.1f} мс'
     except OSError:out['Интернет TCP']='Нет ответа'
+    for label,ip in [('Cloudflare DNS','1.1.1.1'),('Google DNS','8.8.8.8'),('Quad9 DNS','9.9.9.9')]:
+        start=time.monotonic()
+        try:
+            import dns.resolver
+            resolver=dns.resolver.Resolver(configure=False);resolver.nameservers=[ip];resolver.lifetime=2;resolver.resolve('example.com','A')
+            out[label]=f'{(time.monotonic()-start)*1000:.1f} мс (DNS-запрос)'
+        except Exception:out[label]='Нет ответа или ошибка DNS'
+    try:
+        from smart_tools import tool
+        result=tool('ping',host)
+        replies=[line.strip() for line in result.splitlines() if 'ttl=' in line.casefold()]
+        out['ICMP шлюза']=f'Ответов: {len(replies)}/4; '+replies[-1][:150] if replies else 'Нет подтверждённых ICMP-ответов'
+    except Exception:out['ICMP шлюза']='Не удалось выполнить ping'
     return out
 
 def read_sections(r,sections):

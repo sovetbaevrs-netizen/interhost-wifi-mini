@@ -16,7 +16,7 @@ from smart_tools import Watchdog, health_text
 from discovery import gateways, valid_hosts, switch_profile
 from concurrent.futures import ThreadPoolExecutor
 
-NAME='INTERHOST Network Pro'; VERSION='6.0'; GROUPS=['Без группы','Дети','Взрослые','Телевизоры','Гости']
+NAME='INTERHOST Network Pro'; VERSION='6.1'; GROUPS=['Без группы','Дети','Взрослые','Телевизоры','Гости']
 BASE=Path(os.environ.get('LOCALAPPDATA',str(Path.home()/'.local/share')))/'INTERHOST'/'WiFiMini'
 CONFIG=BASE/'settings.json'; SERVICE='INTERHOST.WiFiMini'; RUN_KEY=r'Software\Microsoft\Windows\CurrentVersion\Run'
 DEFAULT={'watch_enabled':True,'watch_notify':True,'watch_minutes':5,'watch_low_speed':10,'rate_unit':'bit/s','profiles':{},'speed_auto':True,'auth_mode':'auto','allow_local_cert':False,'host':'192.168.1.1','remember':False,'autostart':False,'top':False,'dark':True,'notify':True,'auto':True,'identify':True,'devices':{},'rules':[],'timers':{},'owned':{},'skip':{},'history':[],'groups':GROUPS}

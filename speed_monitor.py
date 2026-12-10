@@ -1,13 +1,15 @@
 """Bounded HTTPS measurement, SQLite retention, no router credentials transmitted."""
 import csv, sqlite3, time, threading, urllib.request, secrets, statistics
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from contextlib import closing
 from datetime import datetime
 from router import NoRedirect
 INTERVAL=1800
 RETENTION=30*86400
-DOWN=10_000_000
-UP=2_000_000
+DOWN=24_000_000
+UP=12_000_000
+STREAMS=4
 URL='https://speed.cloudflare.com'
 
 class History:
@@ -30,29 +32,37 @@ class History:
 
 
 def measure():
-    op=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
-    def req(path,data=None):
-        return urllib.request.Request(URL+path,data=data,headers={'User-Agent':'INTERHOST-WiFi-Mini/3.0','Cache-Control':'no-store','Accept-Encoding':'identity','Content-Type':'application/octet-stream'})
-    def get(n):return req('/__down?bytes='+str(n)+'&r='+secrets.token_hex(6))
+    """Four concurrent transfers; measure aggregate bytes / wall time, not sum of rates.
+    TLS/HTTP startup still contributes; results are specific to this PC and endpoint.
+    """
+    def transfer(n,upload=False):
+        op=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
+        path='/__up' if upload else '/__down'
+        req=urllib.request.Request(URL+path+'?bytes='+str(n)+'&r='+secrets.token_hex(8),data=b'\0'*n if upload else None,headers={'User-Agent':'INTERHOST-Network-Pro/6.1','Cache-Control':'no-store','Accept-Encoding':'identity','Content-Type':'application/octet-stream'})
+        with op.open(req,timeout=20) as r:
+            if r.status!=200:raise ValueError('HTTP status')
+            if upload:
+                r.read(4096);return n
+            count=0;start=time.monotonic()
+            while count<n:
+                chunk=r.read(min(262144,n-count))
+                if not chunk:break
+                count+=len(chunk)
+                if time.monotonic()-start>90:raise TimeoutError('download deadline')
+            if count!=n:raise ValueError('Неполный ответ')
+            return count
     lat=[]
     for _ in range(3):
-        t=time.monotonic()
-        with op.open(get(0),timeout=12) as r:r.read(1)
-        lat.append((time.monotonic()-t)*1000)
-    t=time.monotonic()
-    with op.open(get(DOWN),timeout=15) as r:
-        n=0
-        while n<DOWN:
-            chunk=r.read(min(65536,DOWN-n))
-            if not chunk:break
-            n+=len(chunk)
-            if time.monotonic()-t>90:raise TimeoutError('download deadline')
-    if n!=DOWN:raise ValueError('Неполный ответ')
-    down=n*8/max(.001,time.monotonic()-t)/1e6
-    payload=b'\0'*UP;t=time.monotonic()
-    with op.open(req('/__up?bytes='+str(UP),payload),timeout=20) as r:r.read(4096)
-    up=UP*8/max(.001,time.monotonic()-t)/1e6
-    return round(down,2),round(up,2),round(statistics.median(lat),1)
+        start=time.monotonic();transfer(1);lat.append((time.monotonic()-start)*1000)
+    # Warm up the path before timed parallel transfers.
+    transfer(1_000_000)
+    def phase(n,upload=False):
+        with ThreadPoolExecutor(max_workers=STREAMS) as pool:
+            start=time.monotonic()
+            jobs=[pool.submit(transfer,n,upload) for _ in range(STREAMS)]
+            total=sum(job.result() for job in jobs)
+            return round(total*8/max(.001,time.monotonic()-start)/1e6,2)
+    return phase(DOWN),phase(UP,True),round(statistics.median(lat),1)
 
 class Monitor:
     def __init__(self,history,notify):self.history=history;self.notify=notify;self.running=False;self.last={};self.history.prune()
