@@ -12,6 +12,9 @@ from keyboard_tools import copy_text
 from router import local_address
 import control_api as api
 import network_v61 as nv
+import lan_speed
+from speed_servers import candidates
+from ookla_engine import discover
 
 class ProfessionalViews:
     def pro_dialog(self,title,size='650x480',parent=None):
@@ -35,7 +38,7 @@ class ProfessionalViews:
         a.rebuild_tabs();a.render();self.update_clients();self.refresh_children()
 
     def professional_window(self):
-        w,f=self.pro_dialog('INTERHOST NETWORK PRO 7.0','680x530')
+        w,f=self.pro_dialog('INTERHOST NETWORK PRO 7.0','680x590')
         ttk.Label(f,text='Professional Edition',font=('Segoe UI',18,'bold')).pack(anchor='w')
         ttk.Label(f,text='Инструменты администратора • работают локально',style='Muted.TLabel').pack(anchor='w',pady=(0,10))
         modules=[
@@ -46,7 +49,7 @@ class ProfessionalViews:
             ('Автоматизация',self.automation_window),('Центр уведомлений',self.notifications_window),
             ('Виджет сети',self.network_widget),('PIN при запуске',self.pin_window),
             ('Проверка обновлений',self.update_window),('Расширенные настройки роутера',self.router_options),
-            ('Настройки программы',self.app.settings),('Диагностика и Wi-Fi',self.tools_window)]
+            ('Настройки программы',self.app.settings),('Диагностика и Wi-Fi',self.tools_window),('LAN Speed (два ПК)',self.lan_speed_window),('Колонки устройств',self.columns_window)]
         grid=ttk.Frame(f);grid.pack(fill='both',expand=True)
         for i,(label,fn) in enumerate(modules):
             ttk.Button(grid,text=label,command=lambda fn=fn:(w.destroy(),fn())).grid(row=i//2,column=i%2,sticky='nsew',padx=4,pady=4)
@@ -348,3 +351,94 @@ class ProfessionalViews:
         rows=[('LAN / DHCP / DNS','Подтверждённые форматы • редактор'),('Wi-Fi / Mesh','Поддерживаемые операции • редактор'),('QoS / ограничения скорости','Диагностика • запись через веб-панель'),('Резервирование IP / UPnP','Штатная веб-панель'),('Port forwarding / IPv6','Штатная веб-панель'),('Гостевая сеть / мощность / каналы','Штатная веб-панель'),('Журналы и конфигурация роутера','Штатная веб-панель, если доступны')]
         self.fill(t,[(str(i),r) for i,r in enumerate(rows)])
         self.bar(f,[('LAN / DNS',lambda:(w.destroy(),self.lan_window())),('Wi-Fi',lambda:(w.destroy(),self.select('Wi-Fi'))),('Веб-панель',self.open_web),('Закрыть',w.destroy)])
+
+    def type_icon(self,category):
+        return {'Телефон':'☎','Планшет':'▤','Компьютер':'▣','Телевизор':'▷','Камера':'◉','Принтер':'▧','Игровая приставка':'✚','Умный дом':'⌂','Роутер / Mesh':'⇄'}.get(category,'·')
+
+    def restore_client_columns(self):
+        configured=self.app.cfg.get('client_columns',[])
+        all_columns=list(self.ct['columns'])
+        valid=[c for c in all_columns if c in configured]
+        if valid:self.ct.configure(displaycolumns=valid)
+
+    def columns_window(self):
+        a=self.app;w,f=self.pro_dialog('Колонки устройств','460x420')
+        cols=list(self.ct['columns']);shown=list(self.ct['displaycolumns'])
+        if shown==['#all']:shown=cols
+        flags={c:tk.BooleanVar(value=c in shown) for c in cols}
+        for c in cols:ttk.Checkbutton(f,text=self.ct.heading(c,'text'),variable=flags[c]).pack(anchor='w',pady=2)
+        status=tk.StringVar();ttk.Label(f,textvariable=status).pack(anchor='w')
+        def save():
+            selected=[c for c in cols if flags[c].get()]
+            if not selected:status.set('Оставьте хотя бы одну колонку.');return
+            old=a.cfg.get('client_columns',[]);a.cfg['client_columns']=selected
+            if not a.persist():a.cfg['client_columns']=old;status.set('Ошибка сохранения');return
+            self.restore_client_columns();w.destroy()
+        self.bar(f,[('Сохранить',save),('Все',lambda:[v.set(True) for v in flags.values()]),('Отмена',w.destroy)])
+
+    def speed_server_window(self):
+        a=self.app;w,f=self.pro_dialog('Сервер измерения скорости','690x460')
+        mode=a.cfg.get('speed_engine','auto')
+        provider=tk.StringVar(value='LibreSpeed' if mode=='libre' else 'Speedtest.net')
+        ttk.Label(f,text='Выберите сервис и сервер из его актуального каталога. Автоматический режим игнорирует ручной выбор.',wraplength=640).pack(anchor='w')
+        ttk.Combobox(f,textvariable=provider,state='readonly',values=['Speedtest.net','LibreSpeed']).pack(anchor='w',pady=5)
+        t=self.table(f,[('name','Сервер',270),('endpoint','Адрес',330)])
+        status=tk.StringVar(value='Нажмите «Получить список».');ttk.Label(f,textvariable=status,wraplength=640).pack(anchor='w')
+        items=[];busy=[False];loaded=['']
+        def mode_now():return 'libre' if provider.get()=='LibreSpeed' else 'ookla'
+        def get():
+            if busy[0]:return
+            busy[0]=True;status.set('Получение каталога…');kind=mode_now()
+            def fetch():
+                if kind=='libre':return [(s.name,s.download) for s in candidates() if not s.cloudflare]
+                return [(s.name,s.upload) for s in discover()]
+            def done(rows):
+                busy[0]=False;items[:]=rows;loaded[0]=kind
+                self.fill(t,[(str(i),r) for i,r in enumerate(rows)])
+                status.set(f'Найдено: {len(rows)}. Доступность проверяется во время замера.')
+            def error(msg):busy[0]=False;status.set(msg)
+            self.pro_task(w,fetch,done,error)
+        def save(reset=False):
+            kind=mode_now();sel=t.selection()
+            if not reset and (not sel or loaded[0]!=kind or busy[0]):status.set('Получите список и выберите сервер.');return
+            old=dict(a.cfg.get('speed_servers',{}));new=dict(old)
+            if reset:new.pop(kind,None)
+            else:new[kind]=items[int(sel[0])][1]
+            a.cfg['speed_servers']=new
+            if not a.persist():a.cfg['speed_servers']=old;status.set('Ошибка сохранения');return
+            status.set('Автовыбор для сервиса восстановлен.' if reset else 'Сервер сохранён. Выберите этот сервис в основном окне.')
+        self.bar(f,[('Получить список',get),('Выбрать сервер',save),('Автовыбор',lambda:save(True)),('Закрыть',w.destroy)])
+
+    def lan_speed_window(self):
+        a=self.app;w,f=self.pro_dialog('LAN Speed • тест между ПК','610x400')
+        host=a.cfg['host'];peer=[None];busy=[False]
+        ttk.Label(f,text='Запустите приёмник на другом ПК с INTERHOST Network Pro, затем введите его IP и одноразовый код. Передаётся 16 МиБ в каждом направлении, без выхода в интернет.',wraplength=560).pack(anchor='w')
+        server_info=tk.StringVar(value='Приёмник не запущен.');ttk.Label(f,textvariable=server_info,wraplength=560).pack(anchor='w',pady=8)
+        def stop():
+            if peer[0]:peer[0].stop();peer[0]=None
+            server_info.set('Приёмник остановлен.')
+        def start():
+            if peer[0] and not peer[0].stop_event.is_set():return
+            if not a.confirm('LAN Speed','Открыть временный приёмник на локальном TCP-порту 48721 на две минуты?',parent=w):return
+            try:peer[0]=lan_speed.Peer(host)
+            except Exception as exc:server_info.set(str(exc));return
+            p=peer[0];server_info.set(f'IP: {p.ip} • код: {p.token} • порт {lan_speed.PORT}')
+            def expire():
+                if peer[0] is p:stop()
+            w.after(120000,expire)
+        line=ttk.Frame(f);line.pack(fill='x')
+        ttk.Button(line,text='Запустить приёмник',command=start).pack(side='left')
+        ttk.Button(line,text='Остановить',command=stop).pack(side='left',padx=4)
+        ttk.Button(line,text='Копировать код',command=lambda:copy_text(w,peer[0].token) if peer[0] else None).pack(side='left')
+        ip=tk.StringVar();token=tk.StringVar()
+        ttk.Label(f,text='IP второго ПК').pack(anchor='w',pady=(10,0));ttk.Entry(f,textvariable=ip).pack(fill='x')
+        ttk.Label(f,text='Код приёмника').pack(anchor='w');ttk.Entry(f,textvariable=token).pack(fill='x')
+        status=tk.StringVar();ttk.Label(f,textvariable=status,wraplength=560).pack(anchor='w',pady=8)
+        def run():
+            if busy[0] or host!=a.cfg['host']:return
+            addr=ip.get().strip();code=token.get().strip();busy[0]=True;status.set('Замер…')
+            def done(r):busy[0]=False;status.set(f'Загрузка: {r[0]} Мбит/с • отдача: {r[1]} Мбит/с (TCP, один поток)')
+            def error(msg):busy[0]=False;status.set(msg)
+            self.pro_task(w,lambda:lan_speed.measure(host,addr,code),done,error)
+        w.bind('<Destroy>',lambda e:stop() if e.widget is w else None,add='+')
+        self.bar(f,[('Измерить LAN',run),('Закрыть',w.destroy)])

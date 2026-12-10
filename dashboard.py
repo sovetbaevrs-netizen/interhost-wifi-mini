@@ -205,7 +205,7 @@ class Dashboard(ProfessionalViews,Views61,ViewsV6):
         search=ttk.Frame(p);search.pack(fill='x',pady=(4,0));ttk.Label(search,text='Поиск').pack(side='left');self.client_query=tk.StringVar();self.client_search_entry=ttk.Entry(search,textvariable=self.client_query);self.client_search_entry.pack(side='left',fill='x',expand=True,padx=5);ttk.Button(search,text='×',width=2,command=lambda:self.client_query.set('')).pack(side='right');
         self.type_summary=tk.StringVar(value='');ttk.Label(p,textvariable=self.type_summary,style='Muted.TLabel',wraplength=680).pack(anchor='w',pady=(3,0))
         self.ct=self.table(p,[('name','Устройство',155),('type','Тип / источник',145),('ip','IP',115),('mac','MAC',140),('group','Группа',95),('online','Сеть',80),('wan','Интернет',100)])
-        self.client_query.trace_add('write',lambda *_:self.update_clients());self.ct.configure(selectmode='extended');self.ct.bind('<Double-1>',lambda e:self.device_card());self.ct.bind('<Button-3>',self.client_context)
+        self.client_query.trace_add('write',lambda *_:self.update_clients());self.ct.configure(selectmode='extended');self.restore_client_columns();self.ct.bind('<Double-1>',lambda e:self.device_card());self.ct.bind('<Button-3>',self.client_context)
         self.bar(p,[('Отключить',lambda:self.client_action(False)),('Включить',lambda:self.client_action(True)),('Редактировать карточку',self.device_card),('Отключить тип',lambda:self.type_action(False)),('Включить тип',lambda:self.type_action(True)),('QoS',self.app.qos_check),('Менеджер групп',self.groups_window),('Network Pro',self.professional_window)])
     def focus_search(self):
         page=self.current_page()
@@ -227,7 +227,7 @@ class Dashboard(ProfessionalViews,Views61,ViewsV6):
             category,source=dt.classify(d,m,a.name(d),self.nodes)
             if t!=dt.FILTER_ALL and category!=t:continue
             on+=d.wan is True;off+=d.wan is False
-            rows.append((d.mac,(a.name(d),category+' · '+source,d.ip_text,d.mac,group,d.online_text,d.wan_text)))
+            rows.append((d.mac,(a.name(d),self.type_icon(category)+' '+category+' · '+source,d.ip_text,d.mac,group,d.online_text,d.wan_text)))
         self.fill(self.ct,rows)
         self.type_summary.set(f'Устройств: {len(rows)}   •   Интернет: {on} разрешено / {off} заблокировано   •   Неизвестно: {len(rows)-on-off}')
     def type_action(self,on):
@@ -301,7 +301,7 @@ class Dashboard(ProfessionalViews,Views61,ViewsV6):
             w=self.app.dialog(self.window);w.title('Клиенты узла');w.geometry('520x360');f=ttk.Frame(w,padding=8);f.pack(fill='both',expand=True);t=self.text(f);self.showtext(t,rows or 'Привязка клиентов к узлу не передана API. Это не означает, что клиентов нет. Используйте веб-панель узла.')
         self.work(read,show)
     def speed(self):
-        p=self.pages['Скорость'];a=self.app;self.auto=tk.BooleanVar(value=a.cfg.get('speed_auto',True));self.speed_summary=tk.StringVar(value='—');ttk.Label(p,textvariable=self.speed_summary,font=('Segoe UI',12,'bold')).pack(anchor='w');ttk.Checkbutton(p,text='Автоматический замер каждые 30 минут',variable=self.auto,command=self.auto_changed).pack(anchor='w');ttk.Label(p,text='LibreSpeed / Speedtest.net • оба движка встроены, сервер выбирается автоматически.',wraplength=550).pack(anchor='w');self.graph=tk.Canvas(p,height=135,highlightthickness=0,bg='#18292D' if a.cfg['dark'] else '#FFFFFF');self.graph.pack(fill='x',pady=4);self.graph.bind('<Configure>',lambda e:self.draw_graph());self.st=self.table(p,[('date','Дата / время',145),('d','↓ Мбит/с',90),('u','↑ Мбит/с',90),('l','Задержка мс',100),('server','Сервер',180),('e','Результат',180)]);self.bar(p,[('Замер сейчас',self.measure),('Экспорт CSV',self.export_speed),('Обновить',self.update_speed)]);self.speed_rows=[];self.speed_engine=tk.StringVar(value={'auto':'Авто','libre':'LibreSpeed','ookla':'Speedtest.net'}.get(a.cfg.get('speed_engine'),'Авто'));line=ttk.Frame(p);line.pack(fill='x',before=self.graph);ttk.Label(line,text='Сервис:').pack(side='left');engine=ttk.Combobox(line,textvariable=self.speed_engine,values=['Авто','LibreSpeed','Speedtest.net'],state='readonly',width=24);engine.pack(side='left',padx=4);engine.bind('<<ComboboxSelected>>',self.speed_engine_changed);self.speed_period=tk.StringVar(value='30 дней');period=ttk.Combobox(p,textvariable=self.speed_period,values=['24 часа','7 дней','30 дней'],state='readonly',width=12);period.pack(side='top',anchor='w',before=self.graph);period.bind('<<ComboboxSelected>>',lambda e:self.draw_graph())
+        p=self.pages['Скорость'];a=self.app;self.auto=tk.BooleanVar(value=a.cfg.get('speed_auto',True));self.speed_summary=tk.StringVar(value='—');ttk.Label(p,textvariable=self.speed_summary,font=('Segoe UI',12,'bold')).pack(anchor='w');ttk.Checkbutton(p,text='Автоматический замер каждые 30 минут',variable=self.auto,command=self.auto_changed).pack(anchor='w');ttk.Label(p,text='LibreSpeed / Speedtest.net • автоматический или ручной выбор сервера. Задержка HTTP(S), не ICMP.',wraplength=550).pack(anchor='w');self.graph=tk.Canvas(p,height=135,highlightthickness=0,bg='#18292D' if a.cfg['dark'] else '#FFFFFF');self.graph.pack(fill='x',pady=4);self.graph.bind('<Configure>',lambda e:self.draw_graph());self.st=self.table(p,[('date','Дата / время',145),('d','↓ Мбит/с',90),('u','↑ Мбит/с',90),('l','HTTP(S), мс',100),('server','Сервер',180),('e','Результат',180)]);self.bar(p,[('Замер сейчас',self.measure),('Экспорт CSV',self.export_speed),('Обновить',self.update_speed),('Выбрать сервер',self.speed_server_window)]);self.speed_rows=[];self.speed_engine=tk.StringVar(value={'auto':'Авто','libre':'LibreSpeed','ookla':'Speedtest.net'}.get(a.cfg.get('speed_engine'),'Авто'));line=ttk.Frame(p);line.pack(fill='x',before=self.graph);ttk.Label(line,text='Сервис:').pack(side='left');engine=ttk.Combobox(line,textvariable=self.speed_engine,values=['Авто','LibreSpeed','Speedtest.net'],state='readonly',width=24);engine.pack(side='left',padx=4);engine.bind('<<ComboboxSelected>>',self.speed_engine_changed);self.speed_period=tk.StringVar(value='30 дней');period=ttk.Combobox(p,textvariable=self.speed_period,values=['24 часа','7 дней','30 дней'],state='readonly',width=12);period.pack(side='top',anchor='w',before=self.graph);period.bind('<<ComboboxSelected>>',lambda e:self.draw_graph())
     def speed_engine_changed(self,*args):
         modes={'Авто':'auto','LibreSpeed':'libre','Speedtest.net':'ookla'}
         self.app.cfg['speed_engine']=modes.get(self.speed_engine.get(),'auto')
@@ -310,7 +310,7 @@ class Dashboard(ProfessionalViews,Views61,ViewsV6):
     def measure(self):
         a=self.app
         if not a.router or not a.connected:self.status.set('Сначала подключитесь к роутеру.');return
-        if a.monitor.start(a.cfg['host'],a.cfg.get('speed_engine','auto')):self.status.set('Замер запущен.')
+        if a.monitor.start(a.cfg['host'],a.cfg.get('speed_engine','auto'),a.cfg.get('speed_servers',{}).get(a.cfg.get('speed_engine','auto'),'')):self.status.set('Замер запущен.')
         else:self.status.set('Замер уже выполняется.')
     def update_speed(self):
         a=self.app

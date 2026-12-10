@@ -170,7 +170,7 @@ def upload(server,deadline,payload):
         total+=len(payload)
     return total
 
-def phase(server,is_upload=False,seconds=10,streams=4):
+def phase(server,is_upload=False,seconds=15,streams=4):
     payload=b'content1='+base64.b64encode(secrets.token_bytes(768*1024)) if is_upload else None
     start=time.monotonic();deadline=start+seconds
     with ThreadPoolExecutor(max_workers=streams) as pool:
@@ -180,8 +180,12 @@ def phase(server,is_upload=False,seconds=10,streams=4):
     if total<64*1024:raise ValueError('Недостаточно переданных данных')
     return round(total*8/max(.001,time.monotonic()-start)/1e6,2)
 
-def measure_speedtest():
-    ranked=choose(discover())
+def measure_speedtest(selected=''):
+    servers=discover()
+    if selected:
+        servers=[s for s in servers if s.upload==selected]
+        if not servers:raise ConnectionError('Выбранный сервер Speedtest.net не найден в каталоге')
+    ranked=choose(servers)
     if not ranked:
         raise ConnectionError('Speedtest.net: ни один сервер не ответил на проверку задержки')
     # Compare the three closest using short downloads; then try the two
@@ -191,11 +195,12 @@ def measure_speedtest():
         try:tested.append((phase(server,seconds=2,streams=2),ping,server))
         except Exception as exc:errors.append('пробная загрузка: '+str(exc)[:100])
     tested.sort(key=lambda x:(-x[0],x[1]))
-    for _,ping,server in tested[:2]:
+    for probe_speed,ping,server in tested[:2]:
         stage='загрузка'
         try:
-            down=phase(server)
-            stage='отдача';up=phase(server,True)
+            streams=8 if probe_speed>=55 else 4
+            down=phase(server,streams=streams)
+            stage='отдача';up=phase(server,True,streams=streams)
             if not all(math.isfinite(v) for v in (down,up,ping)) or down<=0 or up<=0:
                 raise ValueError('Неполный результат')
             protocol=urlsplit(server.upload).scheme.upper()

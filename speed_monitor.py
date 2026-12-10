@@ -37,13 +37,13 @@ class History:
 def measure():
     return measure_best()[:3]
 
-def measure_provider(mode='auto'):
+def measure_provider(mode='auto',selected=''):
     if mode == 'ookla':
-        return measure_speedtest()
+        return measure_speedtest(selected) if selected else measure_speedtest()
     if mode == 'auto':
         try:return measure_speedtest()
         except Exception:pass
-    d,u,l,server=measure_best(allow_cloudflare=False)
+    d,u,l,server=measure_best(allow_cloudflare=False,selected=selected) if selected and mode=='libre' else measure_best(allow_cloudflare=False)
     return d,u,l,'LibreSpeed • '+server
 
 class Monitor:
@@ -53,12 +53,12 @@ class Monitor:
         if host not in self.last:
             rows=self.history.rows(host);self.last[host]=rows[0][0] if rows else 0
         return not self.running and now-self.last[host]>=INTERVAL
-    def start(self,host,mode='auto'):
+    def start(self,host,mode='auto',selected=''):
         if self.running:return False
         self.running=True;self.last[host]=time.time()
         def worker():
             try:
-                try:d,u,l,server=measure_provider(mode);e=''
+                try:d,u,l,server=measure_provider(mode,selected);e=''
                 except Exception as exc:d=u=l=None;server='';e='Ошибка замера: '+(str(exc) if isinstance(exc,(ValueError,ConnectionError)) else type(exc).__name__)
                 self.history.add(host,d,u,l,e,server=server)
                 self.notify(host,e or f'↓ {d}  ↑ {u} Мбит/с · {server}')
