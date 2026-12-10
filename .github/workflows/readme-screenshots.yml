@@ -1,0 +1,45 @@
+name: Скриншоты README
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'capture_readme_screenshots.py'
+      - '.github/workflows/readme-screenshots.yml'
+permissions:
+  contents: write
+concurrency:
+  group: readme-screenshots
+  cancel-in-progress: false
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Установка графической среды и зависимостей
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xauth python3-tk fonts-dejavu
+          python -m pip install -r requirements.txt
+      - name: Снимки интерфейса на тестовых данных
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" python capture_readme_screenshots.py
+      - name: Сохранение скриншотов
+        uses: actions/upload-artifact@v4
+        with:
+          name: README-screenshots
+          path: docs/screenshots/*.png
+          if-no-files-found: error
+      - name: Обновление README и изображений
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md docs/screenshots
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Добавить реальные скриншоты интерфейса версии 7.0"
+          git push origin HEAD:main
