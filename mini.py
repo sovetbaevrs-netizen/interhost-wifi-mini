@@ -23,7 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 NAME='INTERHOST Network Pro'; VERSION='7.0'; GROUPS=['Без группы','Дети','Взрослые','Телевизоры','Гости']
 BASE=Path(os.environ.get('LOCALAPPDATA',str(Path.home()/'.local/share')))/'INTERHOST'/'WiFiMini'
 CONFIG=BASE/'settings.json'; SERVICE='INTERHOST.WiFiMini'; RUN_KEY=r'Software\Microsoft\Windows\CurrentVersion\Run'
-DEFAULT={'guard_quarantine':False,'pin_lock':{},'oui':{},'watch_enabled':True,'watch_notify':True,'watch_minutes':5,'watch_low_speed':10,'rate_unit':'bit/s','profiles':{},'speed_auto':True,'speed_engine':'auto','speed_servers':{},'client_columns':[],'auth_mode':'auto','allow_local_cert':False,'host':'192.168.1.1','remember':False,'autostart':False,'top':False,'dark':True,'notify':True,'auto':True,'identify':True,'devices':{},'rules':[],'timers':{},'owned':{},'skip':{},'history':[],'groups':GROUPS}
+DEFAULT={'guard_quarantine':False,'event_rules':[],'check_updates':False,'pin_lock':{},'oui':{},'watch_enabled':True,'watch_notify':True,'watch_minutes':5,'watch_low_speed':10,'rate_unit':'bit/s','profiles':{},'speed_auto':True,'speed_engine':'auto','speed_servers':{},'client_columns':[],'auth_mode':'auto','allow_local_cert':False,'host':'192.168.1.1','remember':False,'autostart':False,'top':False,'dark':True,'notify':True,'auto':True,'identify':True,'devices':{},'rules':[],'timers':{},'owned':{},'skip':{},'history':[],'groups':GROUPS}
 
 def save(cfg):
     BASE.mkdir(parents=True,exist_ok=True); temp=CONFIG.with_suffix('.tmp'); temp.write_text(json.dumps(cfg,ensure_ascii=False,indent=2),encoding='utf-8'); os.replace(temp,CONFIG)
@@ -75,7 +75,7 @@ def speed_text(data,unit='bit/s'):
 class App:
     def __init__(self,root,cfg,*,startup_setup=True):
         self.root=root; self.cfg=cfg; self.router=None; self.rows=[]; self.busy=False; self.connected=False; self.last=0; self.next_auto=0; self.events=queue.Queue(); self.results=queue.Queue(); self.tray=None; self.seen_session=False; self.online_seen=set(); self.retry_at=0; self.retry_login=None; self.closing=False; self.connection_window=None; self.startup_pending=startup_setup
-        self.panel=None;self.panel_callback=None;self.monitor=Monitor(History(BASE/'speed.sqlite3'),lambda host,msg:self.events.put(lambda:self.speed_done(host,msg)));self.speed_last_prune=0;BASE.mkdir(parents=True,exist_ok=True);self.live_history=LiveHistory(BASE/'live.sqlite3');self.watchdog=Watchdog(BASE/'watch.sqlite3',lambda host,v:self.events.put(lambda:self.watch_done(host,v)));self.watch_outages={};self.watch_alerted=set();self.recovery_since={};self.recovery_sample={};self.notifier=Notifier();self.telegram_token='';self.telegram_chat='';self.last_backup=0
+        self.panel=None;self.panel_callback=None;self.monitor=Monitor(History(BASE/'speed.sqlite3'),lambda host,msg:self.events.put(lambda:self.speed_done(host,msg)));self.speed_last_prune=0;BASE.mkdir(parents=True,exist_ok=True);self.live_history=LiveHistory(BASE/'live.sqlite3');self.watchdog=Watchdog(BASE/'watch.sqlite3',lambda host,v:self.events.put(lambda:self.watch_done(host,v)));self.watch_outages={};self.watch_alerted=set();self.recovery_since={};self.recovery_sample={};self.notifier=Notifier();self.telegram_token='';self.telegram_chat='';self.last_backup=0;self.rule_cooldowns={}
         root.title(NAME+' '+VERSION); root.geometry('390x480'); root.minsize(360,390); root.protocol('WM_DELETE_WINDOW',self.hide); root.withdraw(); self.identity_pool=ThreadPoolExecutor(max_workers=3,thread_name_prefix='identity'); self.identity_pending=set(); self.identity_cache={}; self.identity_host=cfg['host']; self.identity_epoch=0
         try: root.iconphoto(True,self._tk_icon())
         except Exception: pass
@@ -115,7 +115,7 @@ class App:
         for c,label,w in [('star','★',26),('name','Устройство',145),('state','Доступ',90)]:self.tree.heading(c,text=label);self.tree.column(c,width=w,minwidth=w if c!='name' else 60,stretch=c=='name',anchor='w' if c=='name' else 'center')
         sb=ttk.Scrollbar(frame,orient='vertical',command=self.tree.yview);self.tree.configure(yscrollcommand=sb.set);sb.pack(side='right',fill='y');self.tree.pack(fill='both',expand=True);self.tree.bind('<<TreeviewSelect>>',lambda e:self.buttons());self.tree.bind('<Double-1>',lambda e:self.edit_device());self.tree.bind('<Button-3>',self.context);self.tree.bind('<Button-1>',self.star_click,add='+')
         foot=ttk.Frame(body);foot.pack(side='bottom',fill='x',before=bottom,pady=(0,3));ttk.Label(foot,text='F1 помощь · F5 обновить',style='Muted.TLabel').pack(side='left');self.chrome.add_grip(foot)
-        self.status.trace_add('write',lambda *a:self.draw_signal());self.theme();self.render();self.init_tray();self.setup_keys();root.update_idletasks();self.fit_minimum();center(root,(max(390,self.chrome.minimum[0]),max(480,self.chrome.minimum[1])));root.deiconify();round_window(root,cfg['dark']);root.after(100,self.poll);root.after(1000,self.tick)
+        self.status.trace_add('write',lambda *a:self.draw_signal());self.theme();self.render();self.init_tray();self.setup_keys();self.check_release_startup();root.update_idletasks();self.fit_minimum();center(root,(max(390,self.chrome.minimum[0]),max(480,self.chrome.minimum[1])));root.deiconify();round_window(root,cfg['dark']);root.after(100,self.poll);root.after(1000,self.tick)
         self.mode='mini';self.open_panel()
         # A normal launch always opens the panel. Only explicit --tray autostart
         # with stored credentials can start hidden; setup must remain visible.
@@ -123,6 +123,13 @@ class App:
         if cfg.get('telegram_enabled') and os.name=='nt':
             try:self.telegram_token=credential('telegram-bot') or '';self.telegram_chat=cfg.get('telegram_chat','')
             except Exception:pass
+    def check_release_startup(self):
+        if not self.cfg.get('check_updates',False):return
+        def worker():
+            try:tag,url=pc.latest_release();newer=pc.version_tuple(tag)>pc.version_tuple(VERSION)
+            except Exception:return
+            if newer:self.events.put(lambda:self.log('Доступно обновление '+tag+' • раздел Network Pro / Проверка обновлений'))
+        threading.Thread(target=worker,daemon=True).start()
     def startup_connection(self):
         if self.closing or not self.startup_pending or self.connected:return
         pwd=None
@@ -259,7 +266,7 @@ class App:
         if failed:
             since=self.watch_outages.setdefault(host,now)
             if host not in self.watch_alerted and now-since>=self.cfg.get('watch_minutes',5)*60:
-                self.watch_alerted.add(host);self.log('Сбой связи: '+health_text(v));self.telegram('Сбой связи: '+health_text(v),'outage')
+                self.watch_alerted.add(host);self.emit_rule_event('outage',health_text(v));self.log('Сбой связи: '+health_text(v));self.telegram('Сбой связи: '+health_text(v),'outage')
                 if self.tray and self.cfg.get('watch_notify',True):
                     try:self.tray.notify(health_text(v),NAME)
                     except Exception:pass
@@ -285,11 +292,28 @@ class App:
         if self.panel and self.panel.exists() and self.panel.current_page()=='Обзор':self.panel.render_over()
     def telegram(self,text,category):
         if self.cfg.get('telegram_enabled') and self.telegram_token and self.telegram_chat:self.notifier.queue(self.telegram_token,self.telegram_chat,NAME+' • '+self.cfg['host']+'\n'+text,category)
+    def emit_rule_event(self,event,text,device=None,value=None):
+        host=self.cfg['host'];category=dt.classify(device,self.meta(device.mac),self.name(device),self.panel.nodes if self.panel and self.panel.exists() else ())[0] if device else ''
+        now=time.monotonic()
+        for rule in self.cfg.get('event_rules',[]):
+            if not pc.event_matches(rule,event,category,value):continue
+            action=rule['action'];key=(host,rule.get('id'),device.mac if device else '')
+            interval=900 if action=='retest' else 60
+            if now-self.rule_cooldowns.get(key,-1e9)<interval:continue
+            self.rule_cooldowns[key]=now;msg='Автоматизация: '+text
+            if action=='log':self.log(msg)
+            elif action=='telegram':self.telegram(msg,'rule-'+str(rule.get('id')))
+            elif action=='retest':
+                def again(host=host,rule_id=rule.get('id')):
+                    if not self.closing and self.connected and self.cfg['host']==host and any(r.get('id')==rule_id and r.get('enabled',True) for r in self.cfg.get('event_rules',[])):
+                        mode=self.cfg.get('speed_engine','auto');self.monitor.start(host,mode,self.cfg.get('speed_servers',{}).get(mode,''))
+                self.root.after(60000,again)
     def speed_done(self,host,msg):
         if host==self.cfg['host']:
             if self.panel and self.panel.exists():self.panel.update_speed()
             try:
                 latest=self.monitor.history.rows(host)[0];threshold=float(self.cfg.get('watch_low_speed',10))
+                if latest[1] is not None and not latest[4]:self.emit_rule_event('low','Скорость '+str(latest[1])+' Мбит/с',value=latest[1])
                 if threshold>0 and latest[1] is not None and latest[1]<threshold:
                     self.log('Низкая скорость загрузки: '+str(latest[1])+' Мбит/с');self.telegram('Низкая скорость загрузки: '+str(latest[1])+' Мбит/с','speed')
                     if self.tray and self.cfg.get('watch_notify',True):self.tray.notify('Низкая скорость: '+str(latest[1])+' Мбит/с',NAME)
@@ -520,6 +544,7 @@ class App:
                     new=not self.meta(d.mac).get('seen'); self.log(('Новое устройство: ' if new else 'Подключилось: ')+self.name(d))
                     pc.history_event(self.meta(d.mac),'Подключение',d.ip_text)
                     if new:
+                        self.emit_rule_event('new','Новое устройство: '+self.name(d),d)
                         self.telegram('Новое устройство: '+self.name(d),'device')
                         category=dt.classify(d,self.meta(d.mac),self.name(d),nodes)[0]
                         if self.cfg.get('guard_quarantine',False) and category not in (dt.UNKNOWN,dt.INFRA) and self.safe_block(d) and d.wan is True:
@@ -528,14 +553,14 @@ class App:
                         try:self.tray.notify(self.name(d)+' · '+d.ip_text,NAME)
                         except Exception:pass
                 if d.mac in previous-online:
-                    pc.history_event(self.meta(d.mac),'Отключение',d.ip_text);self.log('Отключилось: '+self.name(d))
+                    pc.history_event(self.meta(d.mac),'Отключение',d.ip_text);self.log('Отключилось: '+self.name(d));self.emit_rule_event('offline','Отключилось: '+self.name(d),d)
         for mac in previous-online:
             if self.seen_session and mac not in {d.mac for d in rows}:self.log('Устройство исчезло из списка: '+self.meta(mac).get('name',mac))
         for d in rows:
             if d.online is True:
                 m=self.meta(d.mac);old=m.get('last_ip');m['seen']=True;m['last_seen']=datetime.now().strftime('%d.%m.%Y %H:%M');m['last_ip']=d.ip_text
                 if old and old!=d.ip_text and d.ip_text not in ('','—','-'):
-                    pc.history_event(m,'Смена IP',old+' → '+d.ip_text);self.log('IP изменился: '+self.name(d)+' • '+old+' → '+d.ip_text);self.telegram('IP изменился: '+self.name(d)+' • '+d.ip_text,'device')
+                    self.emit_rule_event('ip','IP изменился: '+self.name(d)+' • '+d.ip_text,d);pc.history_event(m,'Смена IP',old+' → '+d.ip_text);self.log('IP изменился: '+self.name(d)+' • '+old+' → '+d.ip_text);self.telegram('IP изменился: '+self.name(d)+' • '+d.ip_text,'device')
         self.online_seen=online; self.seen_session=True; self.rows=rows; self.discover_names()
     def tick(self):
         if self.closing:return

@@ -46,3 +46,13 @@ class ProfessionalTests(unittest.TestCase):
             self.assertEqual(import_inventory(new,p,lambda:True),1)
             self.assertEqual(new['devices'][self.mac]['name'],'PC')
             self.assertNotIn('guard_block',new['devices'][self.mac])
+
+    def test_event_rules(self):
+        from professional_core import event_rule,event_matches
+        r=event_rule('low','retest',threshold=50)
+        self.assertTrue(event_matches(r,'low',value=49))
+        self.assertFalse(event_matches(r,'low',value=50))
+        r=event_rule('offline','telegram','Камера')
+        self.assertTrue(event_matches(r,'offline','Камера'))
+        self.assertFalse(event_matches(r,'offline','Телефон'))
+        with self.assertRaises(ValueError):event_rule('new','retest')

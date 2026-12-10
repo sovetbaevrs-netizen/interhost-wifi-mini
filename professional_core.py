@@ -223,3 +223,24 @@ def history_event(meta,kind,value='',now=None):
     events=meta.setdefault('events',[])
     events.append({'ts':time.time() if now is None else now,'kind':kind,'value':str(value)[:200]})
     del events[:-100]
+
+EVENTS={'new':'Новое устройство','ip':'Изменение IP','offline':'Устройство отключилось','low':'Низкая скорость','outage':'Сбой связи'}
+ACTIONS={'log':'Записать в журнал','telegram':'Telegram-уведомление','retest':'Повторный замер скорости'}
+
+def event_rule(event,action,category='Все типы',threshold=10):
+    from device_types import TYPES,FILTER_ALL
+    if event not in EVENTS or action not in ACTIONS:
+        raise ValueError('Выберите событие и действие.')
+    if category not in (FILTER_ALL,)+TYPES:raise ValueError('Неизвестный тип устройства.')
+    if action=='retest' and event!='low':raise ValueError('Повторный замер доступен только для низкой скорости.')
+    threshold=float(threshold)
+    if not 0<threshold<=10000:raise ValueError('Порог: больше 0 и до 10000 Мбит/с.')
+    return {'id':secrets.token_hex(8),'event':event,'action':action,'category':category,'threshold':threshold,'enabled':True}
+
+def event_matches(rule,event,category='',value=None):
+    if not rule.get('enabled',True) or rule.get('event')!=event or rule.get('action') not in ACTIONS:return False
+    if event in ('new','ip','offline') and rule.get('category','Все типы') not in ('Все типы',category):return False
+    if event=='low':
+        try:return value is not None and 0<=float(value)<float(rule['threshold'])
+        except (KeyError,TypeError,ValueError):return False
+    return True

@@ -289,10 +289,10 @@ class ProfessionalViews:
         self.bar(f,[('Импорт',lambda:run(True)),('Экспорт',lambda:run(False)),('Закрыть',w.destroy)])
 
     def automation_window(self):
-        w,f=self.pro_dialog('Network Automation','590x360')
+        w,f=self.pro_dialog('Network Automation','590x440')
         ttk.Label(f,text='Правила автоматизации',font=('Segoe UI',14,'bold')).pack(anchor='w')
         ttk.Label(f,text='Время → ограничение группы; новое устройство → уведомление или карантин; сбой связи → мониторинг / восстановление. Настройки используют существующий планировщик и защиту устройств.',wraplength=540).pack(anchor='w',pady=8)
-        for label,fn in [('Расписание групп',self.app.schedule_window),('Карантин / постоянные правила',self.guard_window),('Оповещения и пороги',self.watch_window),('Автовосстановление',self.guard_settings),('Telegram',self.telegram_settings)]:
+        for label,fn in [('Конструктор событийных правил',self.event_rules_window),('Расписание групп',self.app.schedule_window),('Карантин / постоянные правила',self.guard_window),('Оповещения и пороги',self.watch_window),('Автовосстановление',self.guard_settings),('Telegram',self.telegram_settings)]:
             ttk.Button(f,text=label,command=lambda fn=fn:(w.destroy(),fn())).pack(fill='x',pady=3)
 
     def notifications_window(self):
@@ -337,7 +337,11 @@ class ProfessionalViews:
     def update_window(self):
         w,f=self.pro_dialog('Обновление GitHub','530x260')
         status=tk.StringVar(value='Проверяем официальный репозиторий…');ttk.Label(f,textvariable=status,wraplength=480).pack(anchor='w',pady=12)
-        link=['']
+        link=[''];a=self.app;enabled=tk.BooleanVar(value=a.cfg.get('check_updates',False))
+        def toggle():
+            old=a.cfg.get('check_updates',False);a.cfg['check_updates']=enabled.get()
+            if not a.persist():a.cfg['check_updates']=old;enabled.set(old)
+        ttk.Checkbutton(f,text='Проверять новые релизы при запуске',variable=enabled,command=toggle).pack(anchor='w')
         def done(result):
             tag,url=result;link[0]=url
             status.set('Доступна версия '+tag if pc.version_tuple(tag)>pc.version_tuple('7.0') else 'Установлена актуальная или более новая версия: 7.0.')
@@ -442,3 +446,40 @@ class ProfessionalViews:
             self.pro_task(w,lambda:lan_speed.measure(host,addr,code),done,error)
         w.bind('<Destroy>',lambda e:stop() if e.widget is w else None,add='+')
         self.bar(f,[('Измерить LAN',run),('Закрыть',w.destroy)])
+
+    def event_rules_window(self):
+        a=self.app;w,f=self.pro_dialog('Если → то • правила','690x500')
+        host=a.cfg['host']
+        ttk.Label(f,text='Выберите событие, тип устройства и действие.',font=('Segoe UI',14,'bold')).pack(anchor='w')
+        events={v:k for k,v in pc.EVENTS.items()};actions={v:k for k,v in pc.ACTIONS.items()}
+        event=tk.StringVar(value=next(iter(events)));action=tk.StringVar(value=next(iter(actions)))
+        category=tk.StringVar(value=dt.FILTER_ALL);threshold=tk.StringVar(value='10')
+        line=ttk.Frame(f);line.pack(fill='x',pady=5)
+        ttk.Combobox(line,textvariable=event,values=list(events),state='readonly',width=24).pack(side='left',padx=3)
+        ttk.Combobox(line,textvariable=category,values=(dt.FILTER_ALL,)+dt.TYPES,state='readonly',width=18).pack(side='left',padx=3)
+        ttk.Combobox(f,textvariable=action,values=list(actions),state='readonly',width=35).pack(anchor='w',pady=3)
+        row=ttk.Frame(f);row.pack(fill='x',pady=3);ttk.Label(row,text='Порог скорости (Мбит/с, только для события скорости)').pack(side='left');ttk.Entry(row,textvariable=threshold,width=8).pack(side='left',padx=5)
+        t=self.table(f,[('event','Если',165),('category','Тип',125),('action','То',180),('enabled','Статус',90)])
+        status=tk.StringVar(value='Повторный замер — через 60 секунд, не чаще раза в 15 минут на правило.');ttk.Label(f,textvariable=status,wraplength=650).pack(anchor='w')
+        def refresh():
+            self.fill(t,[(r['id'],(pc.EVENTS.get(r['event'],r['event']),r.get('category','—'),pc.ACTIONS.get(r['action'],r['action']),'Включено' if r.get('enabled',True) else 'Выключено')) for r in a.cfg.get('event_rules',[])])
+        def mutate(fn):
+            if a.cfg['host']!=host:status.set('Профиль изменился.');return
+            try:pc.transaction(a.cfg,('event_rules',),fn,a.persist)
+            except Exception as exc:status.set(str(exc));return
+            refresh();status.set('Правила сохранены.')
+        def add():
+            try:r=pc.event_rule(events[event.get()],actions[action.get()],category.get(),threshold.get())
+            except ValueError as exc:status.set(str(exc));return
+            if len(a.cfg['event_rules'])>=30:status.set('Не более 30 правил на профиль.');return
+            mutate(lambda:a.cfg['event_rules'].append(r))
+        def selected():
+            s=t.selection();return next((r for r in a.cfg['event_rules'] if s and r['id']==s[0]),None)
+        def toggle():
+            r=selected()
+            if r:mutate(lambda:r.update(enabled=not r.get('enabled',True)))
+        def remove():
+            r=selected()
+            if r:mutate(lambda:a.cfg['event_rules'].remove(r))
+        self.bar(f,[('Добавить',add),('Включить / отключить',toggle),('Удалить',remove),('Закрыть',w.destroy)])
+        refresh()
