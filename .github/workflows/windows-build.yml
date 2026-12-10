@@ -23,6 +23,8 @@ jobs:
           architecture: x64
       - name: Установка зависимостей
         run: python -m pip install -r requirements.txt -r requirements-build.txt
+      - name: Проверка встроенного модуля Speedtest
+        run: python -c "import speedtest; assert hasattr(speedtest, 'Speedtest')"
       - name: Тестирование
         run: python -m unittest discover -v
       - name: Сборка EXE
@@ -30,7 +32,7 @@ jobs:
           python -m PyInstaller --noconfirm --clean --onefile --windowed
           --name INTERHOST_Network_Pro --icon wifi.ico
           --hidden-import pystray._win32 --hidden-import keyring.backends.Windows
-          --collect-submodules keyring.backends --collect-data keyring --collect-submodules dns mini.py
+          --collect-submodules keyring.backends --collect-data keyring --collect-submodules dns --hidden-import speedtest --copy-metadata speedtest-cli mini.py
       - name: Сохранение EXE
         uses: actions/upload-artifact@v4
         with:

@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 NAME='INTERHOST Network Pro'; VERSION='6.1'; GROUPS=['Без группы','Дети','Взрослые','Телевизоры','Гости']
 BASE=Path(os.environ.get('LOCALAPPDATA',str(Path.home()/'.local/share')))/'INTERHOST'/'WiFiMini'
 CONFIG=BASE/'settings.json'; SERVICE='INTERHOST.WiFiMini'; RUN_KEY=r'Software\Microsoft\Windows\CurrentVersion\Run'
-DEFAULT={'watch_enabled':True,'watch_notify':True,'watch_minutes':5,'watch_low_speed':10,'rate_unit':'bit/s','profiles':{},'speed_auto':True,'speed_engine':'auto','speedtest_exe':'','auth_mode':'auto','allow_local_cert':False,'host':'192.168.1.1','remember':False,'autostart':False,'top':False,'dark':True,'notify':True,'auto':True,'identify':True,'devices':{},'rules':[],'timers':{},'owned':{},'skip':{},'history':[],'groups':GROUPS}
+DEFAULT={'watch_enabled':True,'watch_notify':True,'watch_minutes':5,'watch_low_speed':10,'rate_unit':'bit/s','profiles':{},'speed_auto':True,'speed_engine':'auto','auth_mode':'auto','allow_local_cert':False,'host':'192.168.1.1','remember':False,'autostart':False,'top':False,'dark':True,'notify':True,'auto':True,'identify':True,'devices':{},'rules':[],'timers':{},'owned':{},'skip':{},'history':[],'groups':GROUPS}
 
 def save(cfg):
     BASE.mkdir(parents=True,exist_ok=True); temp=CONFIG.with_suffix('.tmp'); temp.write_text(json.dumps(cfg,ensure_ascii=False,indent=2),encoding='utf-8'); os.replace(temp,CONFIG)
@@ -531,7 +531,7 @@ class App:
             except Exception:logging.exception('daily backup')
         if self.router and self.cfg.get('watch_enabled',True):self.watchdog.tick(self.cfg['host'])
         try:
-            if self.router and not self.busy and self.cfg.get('speed_auto',True) and self.monitor.due(self.cfg['host']):self.monitor.start(self.cfg['host'],self.cfg.get('speed_engine','auto'),self.cfg.get('speedtest_exe',''))
+            if self.router and not self.busy and self.cfg.get('speed_auto',True) and self.monitor.due(self.cfg['host']):self.monitor.start(self.cfg['host'],self.cfg.get('speed_engine','auto'))
         except Exception:logging.exception('speed scheduling')
         if now-self.speed_last_prune>=3600:
             self.speed_last_prune=now
