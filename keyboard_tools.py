@@ -59,10 +59,8 @@ def install_shortcuts(root,find):
                     try:copy_text(w,w.get('sel.first','sel.last'))
                     except tk.TclError:pass
                 else:
-                    try:copy_text(w,w.selection_get(selection='PRIMARY'))
-                    except tk.TclError:
-                        try:copy_text(w,w.get()[w.index('sel.first'):w.index('sel.last')])
-                        except tk.TclError:pass
+                    try:copy_text(w,w.get()[w.index('sel.first'):w.index('sel.last')])
+                    except tk.TclError:pass
                 return 'break'
             if action=='v':
                 # Tk's virtual paste respects readonly/disabled state.
