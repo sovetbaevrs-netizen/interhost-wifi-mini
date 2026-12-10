@@ -10,6 +10,7 @@ from automation import plan, manual_confirm, target, minute
 from modern_ui import Chrome, Dialog, center, round_window, rounded_styles, GlobalHotkey, message, integer_dialog
 from identity import resolve_name, quality, local_ipv4
 from speed_monitor import History, Monitor
+import device_types as dt
 from dashboard import Dashboard
 from telemetry import LiveHistory
 from smart_tools import Watchdog, health_text
@@ -560,13 +561,16 @@ class App:
     def edit_device(self):
         d=self.selected()
         if not d or self.busy:return
-        m=self.meta(d.mac); w=self.dialog(); w.title('Устройство'); w.transient(self.root); w.grab_set(); f=ttk.Frame(w,padding=12); f.pack(fill='both',expand=True); n=tk.StringVar(value=m.get('name') or ''); g=tk.StringVar(value=m.get('group','Без группы')); p=tk.BooleanVar(value=m.get('protected',False)); fav=tk.BooleanVar(value=m.get('fav',False)); ttk.Label(f,text=self.name(d),font=('Segoe UI',15,'bold'),wraplength=340).pack(anchor='w'); ttk.Label(f,text=d.mac+'  ·  '+d.ip_text).pack(anchor='w'); ttk.Label(f,text='Источник: '+self.name_origin(d)+('  ·  '+d.model if d.model else ''),wraplength=340,style='Muted.TLabel').pack(anchor='w'); ttk.Label(f,text='Локальное название (пусто = авто)').pack(anchor='w',pady=(8,0)); ttk.Entry(f,textvariable=n,width=34).pack(fill='x'); ttk.Label(f,text='Группа').pack(anchor='w',pady=(8,0)); ttk.Combobox(f,textvariable=g,values=self.cfg['groups']).pack(fill='x'); ttk.Label(f,text='Можно вписать новую группу').pack(anchor='w'); ttk.Checkbutton(f,text='Избранное',variable=fav).pack(anchor='w'); ttk.Checkbutton(f,text='Белый список: запрет блокировки',variable=p).pack(anchor='w')
+        m=self.meta(d.mac); w=self.dialog(); w.title('Устройство'); w.transient(self.root); w.grab_set(); f=ttk.Frame(w,padding=12); f.pack(fill='both',expand=True); n=tk.StringVar(value=m.get('name') or ''); g=tk.StringVar(value=m.get('group','Без группы')); p=tk.BooleanVar(value=m.get('protected',False)); fav=tk.BooleanVar(value=m.get('fav',False)); ttk.Label(f,text=self.name(d),font=('Segoe UI',15,'bold'),wraplength=340).pack(anchor='w'); ttk.Label(f,text=d.mac+'  ·  '+d.ip_text).pack(anchor='w'); ttk.Label(f,text='Источник: '+self.name_origin(d)+('  ·  '+d.model if d.model else ''),wraplength=340,style='Muted.TLabel').pack(anchor='w'); ttk.Label(f,text='Локальное название (пусто = авто)').pack(anchor='w',pady=(8,0)); ttk.Entry(f,textvariable=n,width=34).pack(fill='x'); ttk.Label(f,text='Группа').pack(anchor='w',pady=(8,0)); ttk.Combobox(f,textvariable=g,values=self.cfg['groups']).pack(fill='x'); ttk.Label(f,text='Можно вписать новую группу').pack(anchor='w'); ttk.Label(f,text='Тип устройства').pack(anchor='w',pady=(5,0));device_type=tk.StringVar(value=m.get('device_type') if m.get('device_type') in dt.TYPES else dt.AUTO);ttk.Combobox(f,textvariable=device_type,values=(dt.AUTO,)+dt.TYPES,state='readonly').pack(fill='x');ttk.Checkbutton(f,text='Избранное',variable=fav).pack(anchor='w'); ttk.Checkbutton(f,text='Белый список: запрет блокировки',variable=p).pack(anchor='w')
         def commit():
             if self.busy:return
             group=g.get().strip()[:60] or 'Без группы'
             if group in ('Все группы','Все','Избранные'):self.error(NAME,'Это зарезервированное имя.',parent=w);return
             if group not in self.cfg['groups']:self.cfg['groups'].append(group)
-            m.update(name=n.get().strip()[:120],group=group,protected=p.get(),fav=fav.get()); self.rebuild_tabs(); self.persist(); w.destroy(); self.render()
+            m.update(name=n.get().strip()[:120],group=group,protected=p.get(),fav=fav.get()); m.pop('device_type',None)
+            if device_type.get() in dt.TYPES:m['device_type']=device_type.get()
+            self.rebuild_tabs(); self.persist(); w.destroy(); self.render()
+            if self.panel and self.panel.exists():self.panel.update_clients()
         ttk.Button(f,text='Сохранить',command=commit).pack(fill='x',pady=(8,0))
     def popup(self,items,widget=None):
         menu=tk.Menu(self.root,tearoff=0,bg='#18292D' if self.cfg['dark'] else '#FFFFFF',fg='#E8F3F1' if self.cfg['dark'] else '#172C31',activebackground='#016660',activeforeground='white',font=('Segoe UI',9))

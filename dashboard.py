@@ -7,6 +7,7 @@ from auto_refresh import RefreshPlan
 import smart_tools as smart
 import telemetry as tm
 import graphs
+import device_types as dt
 import csv
 from datetime import datetime
 import control_api as api
@@ -46,7 +47,7 @@ class Dashboard(Views61,ViewsV6):
         for name in ('wt','mt','ct'):
             t=getattr(self,name,None)
             if t:self.fill(t,[])
-        self.client_filter.set('Все');self.update_clients();self.update_speed();self.topology_data=None;self.topo_canvas.delete('all')
+        self.client_filter.set('Все');self.client_type.set(dt.FILTER_ALL);self.update_clients();self.update_speed();self.topology_data=None;self.topo_canvas.delete('all')
         self.over_data={};self.traffic_rows=[];self.rate_unit.set(self.app.cfg.get('rate_unit','bit/s'));self.fill(self.traffic,[]);self.traffic_summary.set('Ожидание данных');self.render_over();self.draw_traffic()
         for t in (self.over,self.security_text,self.sec_detail,self.diag):self.fill(t,[])
         self.security_summary.set('Ожидание данных');self.diag_summary.set('Ожидание проверки')
@@ -194,15 +195,51 @@ class Dashboard(Views61,ViewsV6):
             except Exception:pass
         return out
     def clients(self):
-        p=self.pages['Устройства'];self.client_filter=tk.StringVar(value='Все');top=ttk.Frame(p);top.pack(fill='x');ttk.Label(top,text='Группа').pack(side='left');self.group=ttk.Combobox(top,textvariable=self.client_filter,state='readonly',values=['Все','Избранные']+self.app.cfg['groups'],width=20);self.group.pack(side='left',padx=5);self.group.bind('<<ComboboxSelected>>',lambda e:self.update_clients());ttk.Button(top,text='Обновить',command=self.app.refresh).pack(side='right');self.ct=self.table(p,[('name','Устройство',170),('ip','IP',120),('mac','MAC',145),('group','Группа',100),('online','Сеть',90),('wan','Интернет',100)])
-        self.ct.bind('<Double-1>',lambda e:self.device_card());self.bar(p,[('Отключить',lambda:self.client_action(False)),('Включить',lambda:self.client_action(True)),('Имя / группа',self.client_edit),('QoS',self.app.qos_check),('Карточка',self.device_card)])
+        p=self.pages['Устройства'];self.client_filter=tk.StringVar(value='Все');self.client_type=tk.StringVar(value=dt.FILTER_ALL)
+        top=ttk.Frame(p);top.pack(fill='x');ttk.Label(top,text='Группа').pack(side='left')
+        self.group=ttk.Combobox(top,textvariable=self.client_filter,state='readonly',values=['Все','Избранные']+self.app.cfg['groups'],width=16);self.group.pack(side='left',padx=4);self.group.bind('<<ComboboxSelected>>',lambda e:self.update_clients())
+        ttk.Label(top,text='Тип').pack(side='left');self.type_combo=ttk.Combobox(top,textvariable=self.client_type,state='readonly',values=(dt.FILTER_ALL,)+dt.TYPES,width=17);self.type_combo.pack(side='left',padx=4);self.type_combo.bind('<<ComboboxSelected>>',lambda e:self.update_clients())
+        ttk.Button(top,text='Обновить',command=self.app.refresh).pack(side='right')
+        self.type_summary=tk.StringVar(value='');ttk.Label(p,textvariable=self.type_summary,style='Muted.TLabel',wraplength=680).pack(anchor='w',pady=(3,0))
+        self.ct=self.table(p,[('name','Устройство',155),('type','Тип / источник',145),('ip','IP',115),('mac','MAC',140),('group','Группа',95),('online','Сеть',80),('wan','Интернет',100)])
+        self.ct.bind('<Double-1>',lambda e:self.device_card())
+        self.bar(p,[('Отключить',lambda:self.client_action(False)),('Включить',lambda:self.client_action(True)),('Имя / тип / группа',self.client_edit),('Карточка',self.device_card),('Отключить тип',lambda:self.type_action(False)),('Включить тип',lambda:self.type_action(True)),('QoS',self.app.qos_check)])
     def update_clients(self):
-        a=self.app;g=self.client_filter.get();self.group.configure(values=['Все','Избранные']+a.cfg['groups']);rows=[]
+        a=self.app;g=self.client_filter.get();t=self.client_type.get();self.group.configure(values=['Все','Избранные']+a.cfg['groups']);rows=[];on=off=0
         for d in a.rows:
             m=a.meta(d.mac);group=m.get('group','Без группы')
-            if g!='Все' and not (g=='Избранные' and m.get('fav')) and g!=group:continue
-            rows.append((d.mac,(a.name(d),d.ip_text,d.mac,group,d.online_text,d.wan_text)))
+            if not dt.in_group(m,g):continue
+            category,source=dt.classify(d,m,a.name(d),self.nodes)
+            if t!=dt.FILTER_ALL and category!=t:continue
+            on+=d.wan is True;off+=d.wan is False
+            rows.append((d.mac,(a.name(d),category+' · '+source,d.ip_text,d.mac,group,d.online_text,d.wan_text)))
         self.fill(self.ct,rows)
+        self.type_summary.set(f'Устройств: {len(rows)}   •   Интернет: {on} разрешено / {off} заблокировано   •   Неизвестно: {len(rows)-on-off}')
+    def type_action(self,on):
+        a=self.app;t=self.client_type.get();g=self.client_filter.get()
+        if not a.connected or a.busy:
+            self.status.set('Дождитесь подключения или окончания текущей операции.');return
+        if t in (dt.FILTER_ALL,dt.INFRA,dt.UNKNOWN):
+            self.status.set('Выберите конкретный тип клиентских устройств. Роутеры, Mesh и неизвестные типы исключены.');return
+        def current():
+            return dt.targets(a.rows,t,g,on,a.meta,a.name,a.safe_block,a.protected,self.nodes)
+        rows=current()
+        if not rows:
+            self.status.set('Нет подходящих устройств с подтверждённым состоянием доступа.');return
+        host=a.cfg['host'];macs=[d.mac for d in rows]
+        w=a.dialog(self.window);w.title('Управление интернетом по типу');w.geometry('590x390');w.transient(self.window);w.grab_set()
+        f=ttk.Frame(w,padding=10);f.pack(fill='both',expand=True)
+        verb='Включить' if on else 'Отключить'
+        ttk.Label(f,text=f'{verb} интернет: {t} • {len(rows)}',font=('Segoe UI',14,'bold')).pack(anchor='w')
+        ttk.Label(f,text=f'Группа: {g}. Проверьте список: автоматический тип может быть неточным. Защищённые устройства исключены.',wraplength=550).pack(anchor='w',pady=5)
+        tree=self.table(f,[('name','Устройство',190),('ip','IP',125),('mac','MAC',140),('source','Тип определён',110)])
+        self.fill(tree,[(d.mac,(a.name(d),d.ip_text,d.mac,dt.classify(d,a.meta(d.mac),a.name(d),self.nodes)[1])) for d in rows])
+        def apply():
+            if a.cfg['host']!=host or not a.connected or a.busy or set(macs)!={d.mac for d in current()}:
+                self.status.set('Список или состояние сети изменились. Повторите выбор.');w.destroy();return
+            w.destroy()
+            if a.apply(macs,on):a.log(f'{verb} интернет по типу «{t}», группа «{g}»: запрос для {len(macs)} устройств')
+        self.bar(f,[(verb+' интернет',apply),('Отмена',w.destroy)])
     def client_action(self,on):
         s=self.ct.selection();a=self.app
         if not s:return
@@ -359,7 +396,7 @@ class Dashboard(Views61,ViewsV6):
         if not d:return
         w=a.dialog(self.window);w.title('Карточка устройства');w.geometry('470x390');f=ttk.Frame(w,padding=12);f.pack(fill='both',expand=True)
         ttk.Label(f,text=a.name(d),font=('Segoe UI',15,'bold')).pack(anchor='w');t=self.text(f)
-        self.showtext(t,{'IP':d.ip_text,'MAC':d.mac,'Модель':d.model or 'Не передана','Тип':__import__('network_v6').kind(a.name(d),d.model or ''),'Источник имени':d.name_source,'Группа':a.meta(d.mac).get('group','Без группы'),'В сети':d.online_text,'Интернет':d.wan_text,'Защищено':a.protected(d),'Владелец':a.meta(d.mac).get('owner','—'),'Расположение':a.meta(d.mac).get('location','—'),'Заметки':a.meta(d.mac).get('notes','—'),'Последний IP':a.meta(d.mac).get('last_ip','—'),'Последнее появление':a.meta(d.mac).get('last_seen','—')})
+        self.showtext(t,{'IP':d.ip_text,'MAC':d.mac,'Модель':d.model or 'Не передана','Тип':' · '.join(dt.classify(d,a.meta(d.mac),a.name(d),self.nodes)),'Источник имени':d.name_source,'Группа':a.meta(d.mac).get('group','Без группы'),'В сети':d.online_text,'Интернет':d.wan_text,'Защищено':a.protected(d),'Владелец':a.meta(d.mac).get('owner','—'),'Расположение':a.meta(d.mac).get('location','—'),'Заметки':a.meta(d.mac).get('notes','—'),'Последний IP':a.meta(d.mac).get('last_ip','—'),'Последнее появление':a.meta(d.mac).get('last_seen','—')})
         self.bar(f,[('Имя / группа',lambda:(w.destroy(),self.client_edit())),('Отключить',lambda:(w.destroy(),self.client_action(False))),('Включить',lambda:(w.destroy(),self.client_action(True))),('Заметки',lambda:self.device_notes(d)),('Wake-on-LAN',lambda:self.wake_device(d)),('Закрыть',w.destroy)])
     def tools_window(self):
         a=self.app;w=a.dialog(self.window);w.title('Сетевые инструменты');w.geometry('610x460');f=ttk.Frame(w,padding=12);f.pack(fill='both',expand=True)
