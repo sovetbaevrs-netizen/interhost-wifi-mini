@@ -36,7 +36,7 @@ class Views61:
         if not isinstance(result,dict):self.diag_summary.set(str(result));return
         rows=[]
         for key,val in result.items():
-            text=str(val);bad=any(x in text.casefold() for x in ('нет ответа','ошибка','не удалось','недоступ'))
+            text=str(val);bad=any(x in text.casefold() for x in ('нет ответа','нет подтверждённых','ошибка','не удалось','недоступ'))
             rows.append((key,'Внимание' if bad else 'Ответ получен',text))
         self.diag_summary.set('Последняя проверка: '+datetime.now().strftime('%H:%M:%S'));self.fill(self.diag,[(str(i),x) for i,x in enumerate(rows)])
     def journal_page(self,p):
