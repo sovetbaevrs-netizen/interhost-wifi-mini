@@ -1,0 +1,7 @@
+Pillow>=10.4,<13
+pystray==0.19.5
+keyring>=25,<27
+dnspython>=2.6,<3
+qrcode>=8,<9
+openpyxl>=3.1,<4
+reportlab>=4,<5
