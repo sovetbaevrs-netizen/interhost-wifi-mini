@@ -203,7 +203,7 @@ class Dashboard(Views61,ViewsV6):
         self.type_summary=tk.StringVar(value='');ttk.Label(p,textvariable=self.type_summary,style='Muted.TLabel',wraplength=680).pack(anchor='w',pady=(3,0))
         self.ct=self.table(p,[('name','Устройство',155),('type','Тип / источник',145),('ip','IP',115),('mac','MAC',140),('group','Группа',95),('online','Сеть',80),('wan','Интернет',100)])
         self.ct.bind('<Double-1>',lambda e:self.device_card())
-        self.bar(p,[('Отключить',lambda:self.client_action(False)),('Включить',lambda:self.client_action(True)),('Имя / тип / группа',self.client_edit),('Карточка',self.device_card),('Отключить тип',lambda:self.type_action(False)),('Включить тип',lambda:self.type_action(True)),('QoS',self.app.qos_check)])
+        self.bar(p,[('Отключить',lambda:self.client_action(False)),('Включить',lambda:self.client_action(True)),('Редактировать карточку',self.device_card),('Отключить тип',lambda:self.type_action(False)),('Включить тип',lambda:self.type_action(True)),('QoS',self.app.qos_check)])
     def update_clients(self):
         a=self.app;g=self.client_filter.get();t=self.client_type.get();self.group.configure(values=['Все','Избранные']+a.cfg['groups']);rows=[];on=off=0
         for d in a.rows:
@@ -248,11 +248,7 @@ class Dashboard(Views61,ViewsV6):
         if not on and not a.safe_block(d):self.status.set('Защищённое устройство или не определён управляющий ПК.');return
         if a.confirm('Управление доступом',('Включить' if on else 'Отключить')+' интернет: '+a.name(d)+'?',parent=self.window):a.apply([d.mac],on)
     def client_edit(self):
-        s=self.ct.selection()
-        if not s:return
-        a=self.app;d=next((d for d in a.rows if d.mac==s[0]),None)
-        if not d:return
-        a.select_tab('Все');a.search.set('');a.render();a.tree.selection_set(d.mac);a.edit_device();self.update_clients()
+        return self.device_card()
     def mesh(self):
         p=self.pages['Mesh'];ttk.Label(p,text='Топология Mesh',font=('Segoe UI',14,'bold')).pack(anchor='w');self.mesh_note=tk.StringVar(value='Топология загружается автоматически.');ttk.Label(p,textvariable=self.mesh_note,wraplength=570).pack(anchor='w');self.mt=self.table(p,[('name','Узел',180),('ip','IP',115),('model','Модель',85),('clients','Клиенты',70),('link','Связь (API)',110)]);self.bar(p,[('Топология',lambda:self.work(api.topology,self.load_mesh)),('Найти / добавить',lambda:self.work(api.scan_nodes,self.scan_result)),('Открыть узел',self.open_node),('Статус добавления',self.check_add),('Клиенты узла',self.node_clients)])
     def load_mesh(self,data):
@@ -393,11 +389,7 @@ class Dashboard(Views61,ViewsV6):
         selected=self.ct.selection();a=self.app
         if not selected:return
         d=next((x for x in a.rows if x.mac==selected[0]),None)
-        if not d:return
-        w=a.dialog(self.window);w.title('Карточка устройства');w.geometry('470x390');f=ttk.Frame(w,padding=12);f.pack(fill='both',expand=True)
-        ttk.Label(f,text=a.name(d),font=('Segoe UI',15,'bold')).pack(anchor='w');t=self.text(f)
-        self.showtext(t,{'IP':d.ip_text,'MAC':d.mac,'Модель':d.model or 'Не передана','Тип':' · '.join(dt.classify(d,a.meta(d.mac),a.name(d),self.nodes)),'Источник имени':d.name_source,'Группа':a.meta(d.mac).get('group','Без группы'),'В сети':d.online_text,'Интернет':d.wan_text,'Защищено':a.protected(d),'Владелец':a.meta(d.mac).get('owner','—'),'Расположение':a.meta(d.mac).get('location','—'),'Заметки':a.meta(d.mac).get('notes','—'),'Последний IP':a.meta(d.mac).get('last_ip','—'),'Последнее появление':a.meta(d.mac).get('last_seen','—')})
-        self.bar(f,[('Имя / группа',lambda:(w.destroy(),self.client_edit())),('Отключить',lambda:(w.destroy(),self.client_action(False))),('Включить',lambda:(w.destroy(),self.client_action(True))),('Заметки',lambda:self.device_notes(d)),('Wake-on-LAN',lambda:self.wake_device(d)),('Закрыть',w.destroy)])
+        if d:return a.edit_device(d,parent=self.window)
     def tools_window(self):
         a=self.app;w=a.dialog(self.window);w.title('Сетевые инструменты');w.geometry('610x460');f=ttk.Frame(w,padding=12);f.pack(fill='both',expand=True)
         host=tk.StringVar(value=a.cfg['host']);ttk.Label(f,text='Локальный IPv4 (для DNS можно имя)').pack(anchor='w');ttk.Entry(f,textvariable=host).pack(fill='x');out=self.text(f);busy=[False]
