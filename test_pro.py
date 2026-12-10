@@ -18,4 +18,4 @@ class ProTests(unittest.TestCase):
     def test_backup(self):
         c=copy.deepcopy(DEFAULT);c['password']='secret';c['timers']['A']=3
         with tempfile.TemporaryDirectory() as t:
-            p=Path(t)/'backup.json';backup_config(c,p);d=json.loads(p.read_text());self.assertNotIn('password',d);self.assertNotIn('timers',d)
+            p=Path(t)/'backup.json';backup_config(c,p);d=json.loads(p.read_text(encoding='utf-8'));self.assertNotIn('password',d);self.assertNotIn('timers',d)

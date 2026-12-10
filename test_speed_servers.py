@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -38,7 +39,7 @@ class ServerSelectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'old.db'
             import time
-            with sqlite3.connect(p) as db:
+            with closing(sqlite3.connect(p)) as db, db:
                 db.execute('CREATE TABLE tests (ts REAL, host TEXT, down REAL, up REAL, latency REAL, error TEXT)')
                 db.execute('INSERT INTO tests VALUES (?,?,?,?,?,?)',(time.time()-1,'router',1,2,3,''))
             h=History(p)
