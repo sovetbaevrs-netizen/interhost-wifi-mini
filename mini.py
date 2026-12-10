@@ -13,16 +13,17 @@ from speed_monitor import History, Monitor
 import device_types as dt
 from device_editor import open_card
 from keyboard_tools import install_shortcuts
+import professional_core as pc
 from dashboard import Dashboard
 from telemetry import LiveHistory
 from smart_tools import Watchdog, health_text
 from discovery import gateways, valid_hosts, switch_profile
 from concurrent.futures import ThreadPoolExecutor
 
-NAME='INTERHOST Network Pro'; VERSION='6.1'; GROUPS=['Без группы','Дети','Взрослые','Телевизоры','Гости']
+NAME='INTERHOST Network Pro'; VERSION='7.0'; GROUPS=['Без группы','Дети','Взрослые','Телевизоры','Гости']
 BASE=Path(os.environ.get('LOCALAPPDATA',str(Path.home()/'.local/share')))/'INTERHOST'/'WiFiMini'
 CONFIG=BASE/'settings.json'; SERVICE='INTERHOST.WiFiMini'; RUN_KEY=r'Software\Microsoft\Windows\CurrentVersion\Run'
-DEFAULT={'watch_enabled':True,'watch_notify':True,'watch_minutes':5,'watch_low_speed':10,'rate_unit':'bit/s','profiles':{},'speed_auto':True,'speed_engine':'auto','auth_mode':'auto','allow_local_cert':False,'host':'192.168.1.1','remember':False,'autostart':False,'top':False,'dark':True,'notify':True,'auto':True,'identify':True,'devices':{},'rules':[],'timers':{},'owned':{},'skip':{},'history':[],'groups':GROUPS}
+DEFAULT={'guard_quarantine':False,'pin_lock':{},'oui':{},'watch_enabled':True,'watch_notify':True,'watch_minutes':5,'watch_low_speed':10,'rate_unit':'bit/s','profiles':{},'speed_auto':True,'speed_engine':'auto','auth_mode':'auto','allow_local_cert':False,'host':'192.168.1.1','remember':False,'autostart':False,'top':False,'dark':True,'notify':True,'auto':True,'identify':True,'devices':{},'rules':[],'timers':{},'owned':{},'skip':{},'history':[],'groups':GROUPS}
 
 def save(cfg):
     BASE.mkdir(parents=True,exist_ok=True); temp=CONFIG.with_suffix('.tmp'); temp.write_text(json.dumps(cfg,ensure_ascii=False,indent=2),encoding='utf-8'); os.replace(temp,CONFIG)
@@ -219,7 +220,7 @@ class App:
             line=ttk.Frame(f);line.pack(fill='x',pady=3);ttk.Label(line,text=a,width=16,font=('Segoe UI',10,'bold')).pack(side='left');ttk.Label(line,text=b).pack(side='left')
         ttk.Label(f,text='Глобальная клавиша: '+('активна' if self.hotkey.active else 'не зарегистрирована / недоступна'),style='Muted.TLabel').pack(anchor='w',pady=8);ttk.Button(f,text='Закрыть',style='Accent.TButton',command=w.destroy).pack(fill='x')
     def protected(self,d): return d.protected or self.cfg['devices'].get(d.mac,{}).get('protected',False)
-    def safe_block(self,d): return self.router and self.router.own_ip and any(self.router.own_ip in r.ips for r in self.rows) and not self.protected(d)
+    def safe_block(self,d): return self.router and self.router.own_ip and any(self.router.own_ip in r.ips for r in self.rows) and not self.protected(d) and not dt.infrastructure(d,self.panel.nodes if self.panel and self.panel.exists() else ()) and self.meta(d.mac).get('device_type')!=dt.INFRA
     def selected(self):
         sel=self.tree.selection(); return next((d for d in self.rows if sel and d.mac==sel[0]),None)
     def fit_minimum(self):
@@ -479,6 +480,7 @@ class App:
                         else:credential(r.host,delete=True)
                     except Exception:
                         if self.cfg['remember']: self.cfg['remember']=False; self.status.set('Подключено; пароль не сохранён')
+                    if oldhost!=r.host:self.seen_session=False;self.online_seen=set()
                     self.rebuild_tabs();self.select_tab('Все');self.accept_rows(rows); self.log('Подключение к '+r.host);
                     if self.panel and self.panel.exists():self.panel.reset_router()
                 elif kind=='refresh':
@@ -510,21 +512,30 @@ class App:
         self.root.after(100,self.poll)
     def accept_rows(self,rows):
         previous=self.online_seen; online={d.mac for d in rows if d.online is True}
+        self.rows=rows
+        nodes=self.panel.nodes if self.panel and self.panel.exists() else ()
         if self.seen_session:
             for d in rows:
                 if d.mac in online-previous:
                     new=not self.meta(d.mac).get('seen'); self.log(('Новое устройство: ' if new else 'Подключилось: ')+self.name(d))
-                    if new:self.telegram('Новое устройство: '+self.name(d),'device')
+                    pc.history_event(self.meta(d.mac),'Подключение',d.ip_text)
+                    if new:
+                        self.telegram('Новое устройство: '+self.name(d),'device')
+                        category=dt.classify(d,self.meta(d.mac),self.name(d),nodes)[0]
+                        if self.cfg.get('guard_quarantine',False) and category not in (dt.UNKNOWN,dt.INFRA) and self.safe_block(d) and d.wan is True:
+                            self.meta(d.mac)['guard_block']='quarantine';self.log('Карантин назначен: '+self.name(d))
                     if new and self.cfg['notify'] and self.tray:
                         try:self.tray.notify(self.name(d)+' · '+d.ip_text,NAME)
                         except Exception:pass
-                if d.mac in previous-online:self.log('Отключилось: '+self.name(d))
+                if d.mac in previous-online:
+                    pc.history_event(self.meta(d.mac),'Отключение',d.ip_text);self.log('Отключилось: '+self.name(d))
         for mac in previous-online:
             if self.seen_session and mac not in {d.mac for d in rows}:self.log('Устройство исчезло из списка: '+self.meta(mac).get('name',mac))
         for d in rows:
             if d.online is True:
                 m=self.meta(d.mac);old=m.get('last_ip');m['seen']=True;m['last_seen']=datetime.now().strftime('%d.%m.%Y %H:%M');m['last_ip']=d.ip_text
-                if old and old!=d.ip_text and d.ip_text not in ('','—','-'):self.log('IP изменился: '+self.name(d)+' • '+old+' → '+d.ip_text)
+                if old and old!=d.ip_text and d.ip_text not in ('','—','-'):
+                    pc.history_event(m,'Смена IP',old+' → '+d.ip_text);self.log('IP изменился: '+self.name(d)+' • '+old+' → '+d.ip_text);self.telegram('IP изменился: '+self.name(d)+' • '+d.ip_text,'device')
         self.online_seen=online; self.seen_session=True; self.rows=rows; self.discover_names()
     def tick(self):
         if self.closing:return
@@ -550,7 +561,7 @@ class App:
             self.connect(*self.retry_login)
         elif self.router and not self.busy:
             if not self.connected and now>=self.retry_at:self.refresh()
-            elif self.connected and (self.cfg['auto'] or self.cfg['timers'] or self.cfg['owned'] or self.cfg['rules']) and now-self.last>=10:self.refresh()
+            elif self.connected and (self.cfg['auto'] or self.cfg['timers'] or self.cfg['owned'] or self.cfg['rules'] or any(x.get('guard_block') for x in self.cfg['devices'].values())) and now-self.last>=10:self.refresh()
             elif self.connected:self.automate()
         self.root.after(1000,self.tick)
     def toggle_fav(self):
@@ -744,6 +755,18 @@ def main():
     root=tk.Tk()
     try:cfg=load()
     except Exception:messagebox.showerror(NAME,'Не удалось прочитать '+str(CONFIG)+'. Настройки не перезаписаны.');root.destroy();return
+    if cfg.get('pin_lock'):
+        root.withdraw()
+        unlocked=False
+        for _ in range(3):
+            pin=simpledialog.askstring(NAME,'Введите PIN программы:',show='*',parent=root)
+            if pin is None:break
+            if pc.pin_valid(pin,cfg['pin_lock']):unlocked=True;break
+            messagebox.showerror(NAME,'Неверный PIN.',parent=root)
+        if not unlocked:
+            root.destroy()
+            if mutex:kernel.CloseHandle(ctypes.c_void_p(mutex))
+            return
     try:App(root,cfg);root.mainloop()
     finally:
         if mutex:kernel.CloseHandle(ctypes.c_void_p(mutex))

@@ -15,8 +15,9 @@ from router import RouterError,local_address
 
 from v6_views import ViewsV6
 from views_v61 import Views61
+from professional_views import ProfessionalViews
 
-class Dashboard(Views61,ViewsV6):
+class Dashboard(ProfessionalViews,Views61,ViewsV6):
     def __init__(self,app,embedded=False):
         self.app=app;self.embedded=embedded;self.window=w=app.root if embedded else app.dialog();self.nodes=[];self.candidates=[];self.radios={};self.mesh_mac=None;self.wifi_data=None;self.client_map={};self.refresh_plan=RefreshPlan();self.diag_busy=False;self.diag_serial=0;self.cache={};self.last_draw={};self.over_data={};self.traffic_rows=[];self.live_rows=[];self.over_test_rows=[];self.over_draw_pending=None;self.connection_rows=[]
         if not embedded:w.title('INTERHOST NETWORK PRO');w.geometry('900x620');w.minsize(780,510)
@@ -165,9 +166,10 @@ class Dashboard(Views61,ViewsV6):
         for k,name,w in columns:t.heading(k,text=name);t.column(k,width=w,minwidth=50)
         return t
     def fill(self,t,rows):
-        selected=t.selection();old=selected[0] if selected else None;pos=t.yview()[0];t.delete(*t.get_children())
+        selected=t.selection();pos=t.yview()[0];t.delete(*t.get_children())
         for k,v in rows:t.insert('','end',iid=k,values=v)
-        if old and t.exists(old):t.selection_set(old)
+        remaining=[i for i in selected if t.exists(i)]
+        if remaining:t.selection_set(*remaining)
         t.yview_moveto(pos)
     def bar(self,p,items):
         f=ttk.Frame(p);siblings=p.pack_slaves();f.pack(side='bottom',fill='x',pady=(4,0),**({'before':siblings[0]} if siblings else {}))
@@ -203,8 +205,8 @@ class Dashboard(Views61,ViewsV6):
         search=ttk.Frame(p);search.pack(fill='x',pady=(4,0));ttk.Label(search,text='Поиск').pack(side='left');self.client_query=tk.StringVar();self.client_search_entry=ttk.Entry(search,textvariable=self.client_query);self.client_search_entry.pack(side='left',fill='x',expand=True,padx=5);ttk.Button(search,text='×',width=2,command=lambda:self.client_query.set('')).pack(side='right');
         self.type_summary=tk.StringVar(value='');ttk.Label(p,textvariable=self.type_summary,style='Muted.TLabel',wraplength=680).pack(anchor='w',pady=(3,0))
         self.ct=self.table(p,[('name','Устройство',155),('type','Тип / источник',145),('ip','IP',115),('mac','MAC',140),('group','Группа',95),('online','Сеть',80),('wan','Интернет',100)])
-        self.client_query.trace_add('write',lambda *_:self.update_clients());self.ct.bind('<Double-1>',lambda e:self.device_card())
-        self.bar(p,[('Отключить',lambda:self.client_action(False)),('Включить',lambda:self.client_action(True)),('Редактировать карточку',self.device_card),('Отключить тип',lambda:self.type_action(False)),('Включить тип',lambda:self.type_action(True)),('QoS',self.app.qos_check)])
+        self.client_query.trace_add('write',lambda *_:self.update_clients());self.ct.configure(selectmode='extended');self.ct.bind('<Double-1>',lambda e:self.device_card());self.ct.bind('<Button-3>',self.client_context)
+        self.bar(p,[('Отключить',lambda:self.client_action(False)),('Включить',lambda:self.client_action(True)),('Редактировать карточку',self.device_card),('Отключить тип',lambda:self.type_action(False)),('Включить тип',lambda:self.type_action(True)),('QoS',self.app.qos_check),('Менеджер групп',self.groups_window),('Network Pro',self.professional_window)])
     def focus_search(self):
         page=self.current_page()
         if page=='Журналы':entry=self.log_search_entry
@@ -254,12 +256,12 @@ class Dashboard(Views61,ViewsV6):
             if a.apply(macs,on):a.log(f'{verb} интернет по типу «{t}», группа «{g}»: запрос для {len(macs)} устройств')
         self.bar(f,[(verb+' интернет',apply),('Отмена',w.destroy)])
     def client_action(self,on):
-        s=self.ct.selection();a=self.app
-        if not s:return
-        d=next((d for d in a.rows if d.mac==s[0]),None)
-        if not d:return
-        if not on and not a.safe_block(d):self.status.set('Защищённое устройство или не определён управляющий ПК.');return
-        if a.confirm('Управление доступом',('Включить' if on else 'Отключить')+' интернет: '+a.name(d)+'?',parent=self.window):a.apply([d.mac],on)
+        s=set(self.ct.selection());a=self.app
+        rows=[d for d in a.rows if d.mac in s and (on or a.safe_block(d))]
+        if not rows:self.status.set('Нет подходящих устройств.');return
+        verb='Включить' if on else 'Отключить'
+        if a.confirm('Управление доступом',verb+' интернет для '+str(len(rows))+' устройств?\n'+', '.join(a.name(d) for d in rows[:12]),parent=self.window):
+            a.apply([d.mac for d in rows],on)
     def client_edit(self):
         return self.device_card()
     def mesh(self):
@@ -336,7 +338,7 @@ class Dashboard(Views61,ViewsV6):
         self.security_page(self.pages['Безопасность'])
         self.diag_page(self.pages['Диагностика'])
         self.journal_page(self.pages['Журналы'])
-        p=self.pages['Система'];self.bar(p,[('Копия настроек',self.backup),('LAN / DHCP / DNS',self.lan_window),('Центр контроля',self.control_window)])
+        p=self.pages['Система'];self.bar(p,[('Копия настроек',self.backup),('LAN / DHCP / DNS',self.lan_window),('Центр контроля',self.control_window),('Network Pro 7.0',self.professional_window)])
     def draw_topology(self,data):
         self.topology_data=data;c=self.topo_canvas;c.delete('all');nodes=api.mesh_nodes(data);w=max(400,c.winfo_width());h=max(220,c.winfo_height());c.create_rectangle(w/2-90,12,w/2+90,60,fill='#016660',outline='');c.create_text(w/2,36,text='Сеть '+self.app.cfg['host'],fill='white');y=88
         for n in nodes:

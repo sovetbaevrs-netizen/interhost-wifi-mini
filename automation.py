@@ -1,5 +1,6 @@
 """Pure scheduling rules. All timestamps are local wall time for schedules, epoch for timers."""
 from datetime import datetime, timedelta
+from device_types import infrastructure
 
 
 def minute(s):
@@ -22,7 +23,7 @@ def active(rule, now):
 
 
 def target(meta, rules, now):
-    return any(r['group']==meta.get('group','Без группы') and active(r,now) for r in rules)
+    return bool(meta.get('guard_block')) or any(r['group']==meta.get('group','Без группы') and active(r,now) for r in rules)
 
 
 def plan(rows, cfg, now):
@@ -36,7 +37,7 @@ def plan(rows, cfg, now):
     for mac in sorted(set(by_mac)|set(owned)):
         d=by_mac.get(mac); m=devices.get(mac,{})
         if d is None or d.wan is None: continue
-        protected=d.protected or m.get('protected',False)
+        protected=d.protected or m.get('protected',False) or infrastructure(d) or m.get('device_type')=='Роутер / Mesh'
         want=not protected and (mac in timers or (mac not in skip and target(m,rules,now)))
         if mac in owned:
             if d.wan is True:

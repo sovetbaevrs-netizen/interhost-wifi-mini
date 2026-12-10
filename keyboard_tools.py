@@ -70,7 +70,9 @@ def install_shortcuts(root,find):
             if lines:copy_text(w,'\n'.join(lines))
             return 'break'
         # Preserve single-selection tables: Ctrl+A must not trigger mass actions.
-        if isinstance(w,ttk.Treeview) and action=='a':return 'break'
+        if isinstance(w,ttk.Treeview) and action=='a':
+            if str(w.cget('selectmode'))=='extended':w.selection_set(*w.get_children())
+            return 'break'
     root.bind_class(tag,'<Control-KeyPress>',handler)
     root.bind_all('<Map>',mapped,add='+')
     visit(root)
