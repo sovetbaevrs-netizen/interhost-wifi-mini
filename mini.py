@@ -12,6 +12,7 @@ from identity import resolve_name, quality, local_ipv4
 from speed_monitor import History, Monitor
 import device_types as dt
 from device_editor import open_card
+from keyboard_tools import install_shortcuts
 from dashboard import Dashboard
 from telemetry import LiveHistory
 from smart_tools import Watchdog, health_text
@@ -193,9 +194,15 @@ class App:
                         if self.tree.exists(selected[0]):self.tree.selection_set(selected[0])
                 fn();return 'break'
             return invoke
-        for seq,fn in [('<Control-p>',self.toggle_panel),('<F9>',self.qos_check),('<Control-1>',lambda:self.select_tab('Все')),('<Control-2>',lambda:self.select_tab('Дети')),('<F1>',self.hotkey_help),('<F2>',self.edit_device),('<F5>',self.refresh),('<Control-f>',lambda:self.search_entry.focus_set()),('<Control-d>',self.toggle_fav),('<Control-t>',self.timer_menu),('<Control-h>',self.hide),('<Control-b>',lambda:self.key_change(False)),('<Control-u>',lambda:self.key_change(True)),('<F7>',lambda:self.key_change(False)),('<F8>',lambda:self.key_change(True))]:
+        for seq,fn in [('<Control-p>',self.toggle_panel),('<F9>',self.qos_check),('<Control-1>',lambda:self.select_tab('Все')),('<Control-2>',lambda:self.select_tab('Дети')),('<F1>',self.hotkey_help),('<F2>',self.edit_device),('<F5>',self.refresh),('<Control-d>',self.toggle_fav),('<Control-t>',self.timer_menu),('<Control-h>',self.hide),('<Control-b>',lambda:self.key_change(False)),('<Control-u>',lambda:self.key_change(True)),('<F7>',lambda:self.key_change(False)),('<F8>',lambda:self.key_change(True))]:
             self.root.bind(seq,key(fn,seq),add='+')
+        install_shortcuts(self.root,self.focus_search)
         self.hotkey=GlobalHotkey(self.events,self.toggle_window)
+    def focus_search(self):
+        if getattr(self,'mode','mini')=='pro' and self.panel and self.panel.exists():
+            self.panel.focus_search()
+        else:
+            self.search_entry.focus_set();self.search_entry.selection_range(0,'end')
     def key_change(self,enable):
         d=self.selected()
         if not d or not self.connected or self.busy or (not enable and not self.safe_block(d)):return
@@ -208,7 +215,7 @@ class App:
     def hotkey_help(self):
         w=self.dialog();w.title('Горячие клавиши');w.transient(self.root);w.grab_set();f=ttk.Frame(w,padding=20);f.pack(fill='both',expand=True)
         ttk.Label(f,text='Быстрое управление',font=('Segoe UI',16,'bold')).pack(anchor='w',pady=(0,10))
-        for a,b in [('Ctrl + Alt + W','Открыть / скрыть из любой программы'),('F5','Обновить устройства'),('F2','Переименовать'),('Ctrl + F','Поиск'),('Ctrl + D','Избранное'),('Ctrl + B / F7','Отключить с подтверждением'),('Ctrl + U / F8','Включить интернет'),('Ctrl + T','Таймер'),('F9','Диагностика QoS'),('Ctrl + 1 / 2','Все / Дети'),('Ctrl + P','Панель роутера'),('Ctrl + H','В трей'),('Esc','Закрыть диалог')]:
+        for a,b in [('Ctrl + Alt + W','Открыть / скрыть из любой программы'),('F5','Обновить устройства'),('F2','Переименовать'),('Ctrl + F','Поиск в текущем разделе'),('Ctrl + C / V / A','Копировать / вставить / выделить текст'),('Ctrl + D','Избранное'),('Ctrl + B / F7','Отключить с подтверждением'),('Ctrl + U / F8','Включить интернет'),('Ctrl + T','Таймер'),('F9','Диагностика QoS'),('Ctrl + 1 / 2','Все / Дети'),('Ctrl + P','Панель роутера'),('Ctrl + H','В трей'),('Esc','Закрыть диалог')]:
             line=ttk.Frame(f);line.pack(fill='x',pady=3);ttk.Label(line,text=a,width=16,font=('Segoe UI',10,'bold')).pack(side='left');ttk.Label(line,text=b).pack(side='left')
         ttk.Label(f,text='Глобальная клавиша: '+('активна' if self.hotkey.active else 'не зарегистрирована / недоступна'),style='Muted.TLabel').pack(anchor='w',pady=8);ttk.Button(f,text='Закрыть',style='Accent.TButton',command=w.destroy).pack(fill='x')
     def protected(self,d): return d.protected or self.cfg['devices'].get(d.mac,{}).get('protected',False)

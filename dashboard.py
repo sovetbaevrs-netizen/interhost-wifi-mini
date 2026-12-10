@@ -47,7 +47,7 @@ class Dashboard(Views61,ViewsV6):
         for name in ('wt','mt','ct'):
             t=getattr(self,name,None)
             if t:self.fill(t,[])
-        self.client_filter.set('Все');self.client_type.set(dt.FILTER_ALL);self.update_clients();self.update_speed();self.topology_data=None;self.topo_canvas.delete('all')
+        self.client_filter.set('Все');self.client_type.set(dt.FILTER_ALL);self.client_query.set('');self.update_clients();self.update_speed();self.topology_data=None;self.topo_canvas.delete('all')
         self.over_data={};self.traffic_rows=[];self.rate_unit.set(self.app.cfg.get('rate_unit','bit/s'));self.fill(self.traffic,[]);self.traffic_summary.set('Ожидание данных');self.render_over();self.draw_traffic()
         for t in (self.over,self.security_text,self.sec_detail,self.diag):self.fill(t,[])
         self.security_summary.set('Ожидание данных');self.diag_summary.set('Ожидание проверки')
@@ -200,15 +200,28 @@ class Dashboard(Views61,ViewsV6):
         self.group=ttk.Combobox(top,textvariable=self.client_filter,state='readonly',values=['Все','Избранные']+self.app.cfg['groups'],width=16);self.group.pack(side='left',padx=4);self.group.bind('<<ComboboxSelected>>',lambda e:self.update_clients())
         ttk.Label(top,text='Тип').pack(side='left');self.type_combo=ttk.Combobox(top,textvariable=self.client_type,state='readonly',values=(dt.FILTER_ALL,)+dt.TYPES,width=17);self.type_combo.pack(side='left',padx=4);self.type_combo.bind('<<ComboboxSelected>>',lambda e:self.update_clients())
         ttk.Button(top,text='Обновить',command=self.app.refresh).pack(side='right')
+        search=ttk.Frame(p);search.pack(fill='x',pady=(4,0));ttk.Label(search,text='Поиск').pack(side='left');self.client_query=tk.StringVar();self.client_search_entry=ttk.Entry(search,textvariable=self.client_query);self.client_search_entry.pack(side='left',fill='x',expand=True,padx=5);ttk.Button(search,text='×',width=2,command=lambda:self.client_query.set('')).pack(side='right');
         self.type_summary=tk.StringVar(value='');ttk.Label(p,textvariable=self.type_summary,style='Muted.TLabel',wraplength=680).pack(anchor='w',pady=(3,0))
         self.ct=self.table(p,[('name','Устройство',155),('type','Тип / источник',145),('ip','IP',115),('mac','MAC',140),('group','Группа',95),('online','Сеть',80),('wan','Интернет',100)])
-        self.ct.bind('<Double-1>',lambda e:self.device_card())
+        self.client_query.trace_add('write',lambda *_:self.update_clients());self.ct.bind('<Double-1>',lambda e:self.device_card())
         self.bar(p,[('Отключить',lambda:self.client_action(False)),('Включить',lambda:self.client_action(True)),('Редактировать карточку',self.device_card),('Отключить тип',lambda:self.type_action(False)),('Включить тип',lambda:self.type_action(True)),('QoS',self.app.qos_check)])
+    def focus_search(self):
+        page=self.current_page()
+        if page=='Журналы':entry=self.log_search_entry
+        elif page=='Трафик':entry=self.traffic_search_entry
+        else:
+            if page!='Устройства':self.select('Устройства')
+            entry=self.client_search_entry
+        entry.focus_set();entry.selection_range(0,'end')
+    def client_matches(self,d):
+        a=self.app;m=a.meta(d.mac);q=self.client_query.get().strip().casefold()
+        category=dt.classify(d,m,a.name(d),self.nodes)[0]
+        return not q or q in ' '.join(str(v) for v in (a.name(d),d.name,d.model,d.ip_text,d.mac,category,m.get('group',''),m.get('owner',''),m.get('location',''))).casefold()
     def update_clients(self):
         a=self.app;g=self.client_filter.get();t=self.client_type.get();self.group.configure(values=['Все','Избранные']+a.cfg['groups']);rows=[];on=off=0
         for d in a.rows:
             m=a.meta(d.mac);group=m.get('group','Без группы')
-            if not dt.in_group(m,g):continue
+            if not dt.in_group(m,g) or not self.client_matches(d):continue
             category,source=dt.classify(d,m,a.name(d),self.nodes)
             if t!=dt.FILTER_ALL and category!=t:continue
             on+=d.wan is True;off+=d.wan is False
@@ -222,7 +235,7 @@ class Dashboard(Views61,ViewsV6):
         if t in (dt.FILTER_ALL,dt.INFRA,dt.UNKNOWN):
             self.status.set('Выберите конкретный тип клиентских устройств. Роутеры, Mesh и неизвестные типы исключены.');return
         def current():
-            return dt.targets(a.rows,t,g,on,a.meta,a.name,a.safe_block,a.protected,self.nodes)
+            return dt.targets([d for d in a.rows if self.client_matches(d)],t,g,on,a.meta,a.name,a.safe_block,a.protected,self.nodes)
         rows=current()
         if not rows:
             self.status.set('Нет подходящих устройств с подтверждённым состоянием доступа.');return
@@ -231,7 +244,7 @@ class Dashboard(Views61,ViewsV6):
         f=ttk.Frame(w,padding=10);f.pack(fill='both',expand=True)
         verb='Включить' if on else 'Отключить'
         ttk.Label(f,text=f'{verb} интернет: {t} • {len(rows)}',font=('Segoe UI',14,'bold')).pack(anchor='w')
-        ttk.Label(f,text=f'Группа: {g}. Проверьте список: автоматический тип может быть неточным. Защищённые устройства исключены.',wraplength=550).pack(anchor='w',pady=5)
+        ttk.Label(f,text=f'Группа: {g}. Учитывается текущий поиск. Проверьте список: автоматический тип может быть неточным. Защищённые устройства исключены.',wraplength=550).pack(anchor='w',pady=5)
         tree=self.table(f,[('name','Устройство',190),('ip','IP',125),('mac','MAC',140),('source','Тип определён',110)])
         self.fill(tree,[(d.mac,(a.name(d),d.ip_text,d.mac,dt.classify(d,a.meta(d.mac),a.name(d),self.nodes)[1])) for d in rows])
         def apply():
@@ -318,7 +331,7 @@ class Dashboard(Views61,ViewsV6):
         a=self.app
         p=self.pages['Топология'];ttk.Label(p,text='Карта сети • подтверждённые данные Mesh',font=('Segoe UI',14,'bold')).pack(anchor='w');self.topo_canvas=tk.Canvas(p,bg='#18292D',highlightthickness=0);self.topo_canvas.pack(fill='both',expand=True);self.topo_canvas.bind('<Configure>',lambda e:self.draw_topology(self.topology_data) if hasattr(self,'topology_data') and self.topology_data else None);self.bar(p,[('Получить карту',lambda:self.work(api.topology,self.draw_topology)),('Mesh',lambda:self.select('Mesh'))])
         p=self.pages['Дети'];ttk.Label(p,text='Родительский контроль',font=('Segoe UI',14,'bold')).pack(anchor='w');self.child_text=self.text(p);self.bar(p,[('Отключить детей',lambda:a.group_action('Дети',False)),('Включить детей',lambda:a.group_action('Дети',True)),('Расписание',a.schedule_window),('Режимы',a.modes),('Изменить группы',lambda:self.select('Устройства')),('Обновить',self.refresh_children),('Правила уведомлений',self.watch_window)])
-        p=self.pages['Трафик'];ttk.Label(p,text='Трафик устройств',font=('Segoe UI',14,'bold')).pack(anchor='w');self.traffic_summary=tk.StringVar(value='Ожидание данных');ttk.Label(p,textvariable=self.traffic_summary,wraplength=650).pack(anchor='w');line=ttk.Frame(p);line.pack(fill='x');ttk.Label(line,text='Единицы скорости API:').pack(side='left');self.rate_unit=tk.StringVar(value=a.cfg.get('rate_unit','bit/s'));cb=ttk.Combobox(line,textvariable=self.rate_unit,values=['bit/s','B/s'],width=8,state='readonly');cb.pack(side='left',padx=5);cb.bind('<<ComboboxSelected>>',lambda e:self.change_unit());ttk.Label(p,text='Счётчики объёма: накопительные, период неизвестен. Единицы скорости уточните по веб-панели.',style='Muted.TLabel',wraplength=600).pack(anchor='w');self.bar(p,[('Экспорт CSV',self.export_traffic),('История скорости',lambda:self.select('Скорость')),('Обновить',lambda:self.work(self.read_traffic,self.show_traffic))]);self.traffic_graph=tk.Canvas(p,height=125,highlightthickness=0);self.traffic_graph.pack(fill='x',pady=4);self.traffic_graph.bind('<Configure>',lambda e:self.draw_traffic());self.traffic_search=tk.StringVar();ttk.Entry(line,textvariable=self.traffic_search,width=13).pack(side='right');ttk.Label(line,text='Поиск:').pack(side='right',padx=3);self.traffic=self.table(p,[('name','Устройство',155),('ip','IP',115),('mac','MAC',135),('d','↓ Мбит/с',80),('u','↑ Мбит/с',80),('totald','Получено',100),('totalu','Отправлено',100),('online','Время в сети',100),('signal','Сигнал (API)',95),('status','Статус',85)]);self.traffic_search.trace_add('write',lambda *args:self.render_traffic_table());self.traffic_sort=('down',True)
+        p=self.pages['Трафик'];ttk.Label(p,text='Трафик устройств',font=('Segoe UI',14,'bold')).pack(anchor='w');self.traffic_summary=tk.StringVar(value='Ожидание данных');ttk.Label(p,textvariable=self.traffic_summary,wraplength=650).pack(anchor='w');line=ttk.Frame(p);line.pack(fill='x');ttk.Label(line,text='Единицы скорости API:').pack(side='left');self.rate_unit=tk.StringVar(value=a.cfg.get('rate_unit','bit/s'));cb=ttk.Combobox(line,textvariable=self.rate_unit,values=['bit/s','B/s'],width=8,state='readonly');cb.pack(side='left',padx=5);cb.bind('<<ComboboxSelected>>',lambda e:self.change_unit());ttk.Label(p,text='Счётчики объёма: накопительные, период неизвестен. Единицы скорости уточните по веб-панели.',style='Muted.TLabel',wraplength=600).pack(anchor='w');self.bar(p,[('Экспорт CSV',self.export_traffic),('История скорости',lambda:self.select('Скорость')),('Обновить',lambda:self.work(self.read_traffic,self.show_traffic))]);self.traffic_graph=tk.Canvas(p,height=125,highlightthickness=0);self.traffic_graph.pack(fill='x',pady=4);self.traffic_graph.bind('<Configure>',lambda e:self.draw_traffic());self.traffic_search=tk.StringVar();self.traffic_search_entry=ttk.Entry(line,textvariable=self.traffic_search,width=13);self.traffic_search_entry.pack(side='right');ttk.Label(line,text='Поиск:').pack(side='right',padx=3);self.traffic=self.table(p,[('name','Устройство',155),('ip','IP',115),('mac','MAC',135),('d','↓ Мбит/с',80),('u','↑ Мбит/с',80),('totald','Получено',100),('totalu','Отправлено',100),('online','Время в сети',100),('signal','Сигнал (API)',95),('status','Статус',85)]);self.traffic_search.trace_add('write',lambda *args:self.render_traffic_table());self.traffic_sort=('down',True)
         for k in ('name','ip','mac','d','u','totald','totalu','online','signal','status'):self.traffic.heading(k,command=lambda k=k:self.sort_traffic(k))
         self.security_page(self.pages['Безопасность'])
         self.diag_page(self.pages['Диагностика'])

@@ -3,6 +3,10 @@ import tkinter as tk
 from tkinter import ttk
 import device_types as dt
 from network_v6 import wake
+from keyboard_tools import copy_text
+from router import local_address,RouterError
+from smart_tools import tool
+import threading
 
 TEXT_FIELDS = {'name':120,'owner':250,'location':250,'notes':250}
 RESERVED = {'все','все группы','избранные'}
@@ -52,18 +56,38 @@ def save_metadata(cfg, mac, values, persist):
         raise OSError('Не удалось сохранить карточку. Изменения не применены.')
     return group
 
+def ping_addresses(device):
+    ips=[]
+    for ip in device.ips:
+        try:
+            address=local_address(ip)
+            if address==ip and address not in ips:ips.append(address)
+        except (RouterError,AttributeError):pass
+    return ips
+
 def open_card(app, device, parent=None, nodes=()):
     parent=parent or app.root
     host=app.cfg['host']; profile=app.cfg['devices'];mac=device.mac
     meta=profile.get(mac,{})
-    w=app.dialog(parent);w.title('Карточка устройства');w.geometry('620x540')
+    w=app.dialog(parent);w.title('Карточка устройства');w.geometry('680x620')
     w.transient(parent);w.grab_set()
     f=ttk.Frame(w,padding=14);f.pack(fill='both',expand=True)
     title=tk.StringVar(value=app.name(device))
     ttk.Label(f,textvariable=title,font=('Segoe UI',16,'bold'),wraplength=560).pack(anchor='w')
     info=tk.StringVar()
     ttk.Label(f,textvariable=info,style='Muted.TLabel',wraplength=560,justify='left').pack(anchor='w',pady=(3,8))
-    form=ttk.LabelFrame(f,text='Настройки устройства',padding=10);form.pack(fill='x')
+    address_frame=ttk.Frame(f);address_frame.pack(fill='x',pady=(0,5))
+    address_frame.columnconfigure(1,weight=1)
+    ip_value=tk.StringVar();mac_value=tk.StringVar(value=mac)
+    ttk.Label(address_frame,text='IP').grid(row=0,column=0,sticky='w',padx=(0,8))
+    ip_combo=ttk.Combobox(address_frame,textvariable=ip_value,state='readonly')
+    ip_combo.grid(row=0,column=1,sticky='ew',padx=(0,5))
+    ttk.Label(address_frame,text='MAC').grid(row=1,column=0,sticky='w')
+    ttk.Entry(address_frame,textvariable=mac_value,state='readonly').grid(row=1,column=1,sticky='ew',padx=(0,5))
+    book=ttk.Notebook(f);book.pack(fill='both',expand=True)
+    details=ttk.Frame(book,padding=4);ping_tab=ttk.Frame(book,padding=8)
+    book.add(details,text='Карточка');book.add(ping_tab,text='Ping')
+    form=ttk.LabelFrame(details,text='Настройки устройства',padding=10);form.pack(fill='x')
     form.columnconfigure(1,weight=1)
     vars={k:tk.StringVar(value=meta.get(k,'')) for k in TEXT_FIELDS}
     vars['group']=tk.StringVar(value=meta.get('group','Без группы'))
@@ -84,7 +108,7 @@ def open_card(app, device, parent=None, nodes=()):
     flags=ttk.Frame(form);flags.grid(row=6,column=0,columnspan=2,sticky='ew',pady=(5,0))
     ttk.Checkbutton(flags,text='Избранное',variable=vars['fav']).pack(side='left',padx=(0,12))
     ttk.Checkbutton(flags,text='Защита от блокировки',variable=vars['protected']).pack(side='left')
-    ttk.Label(f,text='Пустое название = автоматическое. Выберите группу или введите новую. Тип можно исправить вручную.',wraplength=550,style='Muted.TLabel').pack(anchor='w',pady=(6,4))
+    ttk.Label(details,text='Пустое название = автоматическое. Выберите группу или введите новую. Тип можно исправить вручную.',wraplength=550,style='Muted.TLabel').pack(anchor='w',pady=(6,4))
     status=tk.StringVar(value='')
     ttk.Label(f,textvariable=status,wraplength=550).pack(anchor='w',pady=3)
     def snapshot():
@@ -95,10 +119,50 @@ def open_card(app, device, parent=None, nodes=()):
             return None
         return next((d for d in app.rows if d.mac==mac),None)
     def show_info(d):
+        ips=list(dict.fromkeys(d.ips));ip_combo.configure(values=ips)
+        if ip_value.get() not in ips:ip_value.set(ips[0] if ips else '')
         m=profile.get(mac,{})
         category,source=dt.classify(d,m,app.name(d),nodes)
         info.set(f'IP: {d.ip_text}  •  MAC: {mac}\nМодель: {d.model or "—"}  •  {d.online_text}  •  Интернет: {d.wan_text}\nТип: {category} ({source})  •  Имя: {app.name_origin(d)}\nПоследний IP: {m.get("last_ip","—")}  •  Появление: {m.get("last_seen","—")}')
         title.set(app.name(d))
+    def copy(value,label):
+        if not copy_text(w,value):
+            status.set(label+' отсутствует.');return
+        status.set(label+' скопирован в буфер обмена.')
+    ttk.Button(address_frame,text='Копировать IP',command=lambda:copy(ip_value.get(),'IP')).grid(row=0,column=2,pady=2,sticky='ew')
+    ttk.Button(address_frame,text='Копировать MAC',command=lambda:copy(mac,'MAC')).grid(row=1,column=2,pady=2,sticky='ew')
+    ping_state=tk.StringVar(value='Выберите IP и запустите проверку: 4 ICMP-запроса.')
+    ttk.Label(ping_tab,textvariable=ping_state,wraplength=600).pack(anchor='w',pady=(0,4))
+    output=tk.Text(ping_tab,height=8,wrap='word',state='disabled',font=('Consolas',10),
+                   bg='#18292D' if app.cfg['dark'] else '#FFFFFF',fg='#E8F3F1' if app.cfg['dark'] else '#172C31')
+    output.pack(fill='both',expand=True)
+    running=[False]
+    def set_output(text):
+        output.configure(state='normal');output.delete('1.0','end');output.insert('1.0',text);output.configure(state='disabled')
+    def ping():
+        if running[0]:return
+        book.select(ping_tab)
+        d=current();target=ip_value.get()
+        if d is None or not app.connected or target not in ping_addresses(d):
+            ping_state.set('Нет актуального локального IPv4-адреса для проверки.');return
+        running[0]=True;ping_button.configure(state='disabled');ping_top.configure(state='disabled')
+        ping_state.set('Проверяется '+target+'…');set_output('')
+        def worker():
+            try:result=tool('ping',target);label='Проверка завершена: '+target
+            except Exception as exc:result=str(exc);label='Ошибка выполнения Ping'
+            def done():
+                if not w.winfo_exists():return
+                running[0]=False;ping_button.configure(state='normal');ping_top.configure(state='normal')
+                if current() is None:
+                    ping_state.set('Профиль или устройство изменились.');return
+                ping_state.set(label);set_output(result)
+            app.events.put(done)
+        threading.Thread(target=worker,daemon=True).start()
+    ping_top=ttk.Button(address_frame,text='Ping',command=ping);ping_top.grid(row=0,column=3,padx=(5,0))
+    ping_bar=ttk.Frame(ping_tab);ping_bar.pack(fill='x',pady=5)
+    ping_button=ttk.Button(ping_bar,text='Проверить / повторить',command=ping);ping_button.pack(side='left')
+    ttk.Button(ping_bar,text='Копировать результат',command=lambda:copy(output.get('1.0','end-1c'),'Результат Ping')).pack(side='left',padx=5)
+    ttk.Label(ping_tab,text='Отсутствие ответа не означает, что устройство выключено: ICMP может быть заблокирован.',wraplength=600,style='Muted.TLabel').pack(anchor='w')
     def save():
         d=current()
         if d is None:
