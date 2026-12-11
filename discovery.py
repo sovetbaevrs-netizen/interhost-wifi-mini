@@ -20,7 +20,7 @@ def gateways():
         return valid_hosts([x.get('gateway','') for x in sorted(json.loads(raw),key=lambda r:r.get('metric',0))])
     except (OSError,ValueError,subprocess.SubprocessError):return []
 
-PROFILE_KEYS=('event_rules','guard_quarantine','devices','groups','rules','timers','owned','skip','auth_mode','allow_local_cert','remember','history')
+PROFILE_KEYS=('availability_targets','traffic_limits','event_rules','guard_quarantine','devices','groups','rules','timers','owned','skip','auth_mode','allow_local_cert','remember','history')
 def switch_profile(cfg,host,defaults):
     import copy
     old=cfg['host']

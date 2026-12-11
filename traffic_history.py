@@ -10,7 +10,8 @@ from telemetry import normalize, num, rate
 from router import RouterError
 
 INTERVAL=60
-RETENTION=30*86400
+RETENTION=365*86400
+DEFAULT_RETENTION=30*86400
 MAX_GAP=180
 WAN='@WAN'
 
@@ -68,7 +69,8 @@ def csv_safe(v):
     return "'"+s if s.lstrip().startswith(('=','+','-','@')) else s
 
 class TrafficHistory:
-    def __init__(self,path):
+    def __init__(self,path,days=30):
+        self.retention=(days if days in (30,90,180,365) else 30)*86400
         self.path=Path(path);self.path.parent.mkdir(parents=True,exist_ok=True)
     def connect(self):
         db=sqlite3.connect(self.path,timeout=10)
@@ -112,15 +114,15 @@ class TrafficHistory:
             db.execute('DELETE FROM baseline WHERE host=?',(host,))
             db.executemany('INSERT OR REPLACE INTO baseline(host,mac,ts,dl,ul,ds,us) VALUES (?,?,?,?,?,?,?)',base)
             db.execute('INSERT OR REPLACE INTO checkpoint VALUES (?,?,?)',(host,ts,uptime))
-            db.execute('DELETE FROM samples WHERE ts<?',(ts-RETENTION,))
-            db.execute('DELETE FROM baseline WHERE ts<?',(ts-RETENTION,))
-            db.execute('DELETE FROM checkpoint WHERE ts<?',(ts-RETENTION,))
+            db.execute('DELETE FROM samples WHERE ts<?',(ts-self.retention,))
+            db.execute('DELETE FROM baseline WHERE ts<?',(ts-self.retention,))
+            db.execute('DELETE FROM checkpoint WHERE ts<?',(ts-self.retention,))
         return True
     def collect(self,router):
         rows,uptime=snapshot(router)
         return self.add(router.host,rows,uptime)
     def prune(self,now=None):
-        cutoff=int(time.time() if now is None else now)-RETENTION
+        cutoff=int(time.time() if now is None else now)-self.retention
         with closing(self.connect()) as db,db:
             db.execute('DELETE FROM samples WHERE ts<?',(cutoff,))
             db.execute('DELETE FROM baseline WHERE ts<?',(cutoff,))
@@ -129,7 +131,7 @@ class TrafficHistory:
         with closing(self.connect()) as db:
             return db.execute('SELECT s.mac,s.name FROM samples s JOIN (SELECT mac,MAX(ts) AS latest FROM samples WHERE host=? AND mac<>? GROUP BY mac) q ON q.mac=s.mac AND q.latest=s.ts WHERE s.host=? ORDER BY s.name COLLATE NOCASE',(host,WAN,host)).fetchall()
     def report(self,host,start,end,step,mac='',unit='bit/s'):
-        if step<60 or end<=start or end-start>RETENTION+86400:raise ValueError('Период должен быть не более 30 дней.')
+        if step<60 or end<=start or end-start>RETENTION+86400:raise ValueError('Период должен быть не более 365 дней.')
         origin=bucket_origin(start,step)
         scope='mac=?' if mac else 'mac<>?'
         args=(host,int(start),int(end),mac or WAN)

@@ -38,7 +38,7 @@ class ProfessionalViews:
         a.rebuild_tabs();a.render();self.update_clients();self.refresh_children()
 
     def professional_window(self):
-        w,f=self.pro_dialog('INTERHOST NETWORK PRO 7.0','680x590')
+        w,f=self.pro_dialog('INTERHOST NETWORK PRO 7.1','730x700')
         ttk.Label(f,text='Professional Edition',font=('Segoe UI',18,'bold')).pack(anchor='w')
         ttk.Label(f,text='Инструменты администратора • работают локально',style='Muted.TLabel').pack(anchor='w',pady=(0,10))
         modules=[
@@ -49,7 +49,7 @@ class ProfessionalViews:
             ('Автоматизация',self.automation_window),('Центр уведомлений',self.notifications_window),
             ('Виджет сети',self.network_widget),('PIN при запуске',self.pin_window),
             ('Проверка обновлений',self.update_window),('Расширенные настройки роутера',self.router_options),
-            ('Настройки программы',self.app.settings),('Диагностика и Wi-Fi',self.tools_window),('LAN Speed (два ПК)',self.lan_speed_window),('Колонки устройств',self.columns_window)]
+            ('Настройки программы',self.app.settings),('Диагностика и Wi-Fi',self.tools_window),('LAN Speed (два ПК)',self.lan_speed_window),('Колонки устройств',self.columns_window),('Network Monitor 24/7',self.availability_window),('Лимиты трафика',self.quota_window),('Тепловая карта',self.heatmap_window),('Архив / резервная копия',self.archive_window),('Центр отчётов',self.report_center),('Карта сети / здоровье',self.network_map_window)]
         grid=ttk.Frame(f);grid.pack(fill='both',expand=True)
         for i,(label,fn) in enumerate(modules):
             ttk.Button(grid,text=label,command=lambda fn=fn:(w.destroy(),fn())).grid(row=i//2,column=i%2,sticky='nsew',padx=4,pady=4)
@@ -344,7 +344,7 @@ class ProfessionalViews:
         ttk.Checkbutton(f,text='Проверять новые релизы при запуске',variable=enabled,command=toggle).pack(anchor='w')
         def done(result):
             tag,url=result;link[0]=url
-            status.set('Доступна версия '+tag if pc.version_tuple(tag)>pc.version_tuple('7.0') else 'Установлена актуальная или более новая версия: 7.0.')
+            status.set('Доступна версия '+tag if pc.version_tuple(tag)>pc.version_tuple('7.1') else 'Установлена актуальная или более новая версия: 7.1.')
         self.bar(f,[('Открыть релиз',lambda:webbrowser.open(link[0]) if link[0] else None),('Все релизы',lambda:webbrowser.open('https://github.com/sovetbaevrs-netizen/interhost-wifi-mini/releases')),('Закрыть',w.destroy)])
         self.pro_task(w,pc.latest_release,done,lambda msg:status.set('Не удалось проверить опубликованный релиз: '+msg))
 

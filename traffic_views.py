@@ -8,7 +8,7 @@ from datetime import datetime,timedelta
 import telemetry as tm
 from traffic_history import WAN,RETENTION,csv_safe
 
-PERIODS={'1 час':3600,'6 часов':21600,'24 часа':86400,'7 дней':604800,'30 дней':2592000}
+PERIODS={'1 час':3600,'6 часов':21600,'24 часа':86400,'7 дней':604800,'30 дней':2592000,'90 дней':7776000,'180 дней':15552000,'365 дней':31536000}
 STEPS={'1 минута':60,'5 минут':300,'15 минут':900,'1 час':3600,'6 часов':21600,'1 день':86400}
 COLORS=('#28B8A6','#E5A447','#9B8BEA','#5C9BE1','#E66F83','#8BC46A','#91A4AA','#BA9271')
 
@@ -25,7 +25,7 @@ def range_params(period,granularity,first,last,now=None):
         end=min(end,now+1)
     else:
         end=now+1;start=end-PERIODS[period]
-    if start<now-RETENTION-60 or end<=start or end-start>RETENTION+60:raise ValueError('Выберите период до 30 дней в пределах текущего времени.')
+    if start<now-RETENTION-60 or end<=start or end-start>RETENTION+60:raise ValueError('Выберите период до 365 дней в пределах текущего времени.')
     if granularity=='Авто':
         span=end-start;step=300 if span<=3600 else 900 if span<=21600 else 3600 if span<=86400 else 21600 if span<=604800 else 86400
     else:step=STEPS[granularity]
@@ -117,6 +117,7 @@ class TrafficViews:
         date=ttk.Frame(p);date.pack(fill='x')
         now=datetime.now();self.ta_first=tk.StringVar(value=(now-timedelta(days=1)).strftime('%Y-%m-%d %H:%M'));self.ta_last=tk.StringVar(value=now.strftime('%Y-%m-%d %H:%M'))
         ttk.Label(date,text='С').pack(side='left');ttk.Entry(date,textvariable=self.ta_first,width=18).pack(side='left',padx=3);ttk.Label(date,text='По').pack(side='left');ttk.Entry(date,textvariable=self.ta_last,width=18).pack(side='left',padx=3);ttk.Label(date,text='Для своего периода',style='Muted.TLabel').pack(side='left',padx=4)
+        extra=ttk.Frame(p);extra.pack(fill='x');ttk.Button(extra,text='Тепловая карта / сравнение',command=self.heatmap_window).pack(side='left',padx=2);ttk.Button(extra,text='Лимиты трафика',command=self.quota_window).pack(side='left',padx=2);ttk.Button(extra,text='Архив истории',command=self.archive_window).pack(side='left',padx=2)
         self.ta_status=tk.StringVar(value='История накапливается после подключения.');ttk.Label(p,textvariable=self.ta_status,wraplength=780).pack(anchor='w',pady=2)
         cards=ttk.Frame(p);cards.pack(fill='x',pady=3);self.ta_values=[]
         for i,label in enumerate(('Получено','Отправлено','Пик загрузки','Пик отдачи')):

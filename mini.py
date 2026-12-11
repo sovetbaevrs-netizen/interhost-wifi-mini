@@ -17,14 +17,15 @@ import professional_core as pc
 from dashboard import Dashboard
 from telemetry import LiveHistory
 from traffic_history import TrafficHistory
+import network71 as n71
 from smart_tools import Watchdog, health_text
 from discovery import gateways, valid_hosts, switch_profile
 from concurrent.futures import ThreadPoolExecutor
 
-NAME='INTERHOST Network Pro'; VERSION='7.0'; GROUPS=['Без группы','Дети','Взрослые','Телевизоры','Гости']
+NAME='INTERHOST Network Pro'; VERSION='7.1'; GROUPS=['Без группы','Дети','Взрослые','Телевизоры','Гости']
 BASE=Path(os.environ.get('LOCALAPPDATA',str(Path.home()/'.local/share')))/'INTERHOST'/'WiFiMini'
 CONFIG=BASE/'settings.json'; SERVICE='INTERHOST.WiFiMini'; RUN_KEY=r'Software\Microsoft\Windows\CurrentVersion\Run'
-DEFAULT={'traffic_recording':True,'guard_quarantine':False,'event_rules':[],'check_updates':False,'pin_lock':{},'oui':{},'watch_enabled':True,'watch_notify':True,'watch_minutes':5,'watch_low_speed':10,'rate_unit':'bit/s','profiles':{},'speed_auto':True,'speed_engine':'auto','speed_servers':{},'client_columns':[],'auth_mode':'auto','allow_local_cert':False,'host':'192.168.1.1','remember':False,'autostart':False,'top':False,'dark':True,'notify':True,'auto':True,'identify':True,'devices':{},'rules':[],'timers':{},'owned':{},'skip':{},'history':[],'groups':GROUPS}
+DEFAULT={'traffic_days':30,'availability_targets':[],'traffic_limits':[],'auto_reports':False,'traffic_recording':True,'guard_quarantine':False,'event_rules':[],'check_updates':False,'pin_lock':{},'oui':{},'watch_enabled':True,'watch_notify':True,'watch_minutes':5,'watch_low_speed':10,'rate_unit':'bit/s','profiles':{},'speed_auto':True,'speed_engine':'auto','speed_servers':{},'client_columns':[],'auth_mode':'auto','allow_local_cert':False,'host':'192.168.1.1','remember':False,'autostart':False,'top':False,'dark':True,'notify':True,'auto':True,'identify':True,'devices':{},'rules':[],'timers':{},'owned':{},'skip':{},'history':[],'groups':GROUPS}
 
 def save(cfg):
     BASE.mkdir(parents=True,exist_ok=True); temp=CONFIG.with_suffix('.tmp'); temp.write_text(json.dumps(cfg,ensure_ascii=False,indent=2),encoding='utf-8'); os.replace(temp,CONFIG)
@@ -76,7 +77,7 @@ def speed_text(data,unit='bit/s'):
 class App:
     def __init__(self,root,cfg,*,startup_setup=True):
         self.root=root; self.cfg=cfg; self.router=None; self.rows=[]; self.busy=False; self.connected=False; self.last=0; self.next_auto=0; self.events=queue.Queue(); self.results=queue.Queue(); self.tray=None; self.seen_session=False; self.online_seen=set(); self.retry_at=0; self.retry_login=None; self.closing=False; self.connection_window=None; self.startup_pending=startup_setup
-        self.panel=None;self.panel_callback=None;self.monitor=Monitor(History(BASE/'speed.sqlite3'),lambda host,msg:self.events.put(lambda:self.speed_done(host,msg)));self.speed_last_prune=0;BASE.mkdir(parents=True,exist_ok=True);self.live_history=LiveHistory(BASE/'live.sqlite3');self.traffic_history=TrafficHistory(BASE/'traffic.sqlite3');self.traffic_due=0;self.traffic_record_error='';self.watchdog=Watchdog(BASE/'watch.sqlite3',lambda host,v:self.events.put(lambda:self.watch_done(host,v)));self.watch_outages={};self.watch_alerted=set();self.recovery_since={};self.recovery_sample={};self.notifier=Notifier();self.telegram_token='';self.telegram_chat='';self.last_backup=0;self.rule_cooldowns={}
+        self.panel=None;self.panel_callback=None;self.monitor=Monitor(History(BASE/'speed.sqlite3'),lambda host,msg:self.events.put(lambda:self.speed_done(host,msg)));self.speed_last_prune=0;BASE.mkdir(parents=True,exist_ok=True);self.live_history=LiveHistory(BASE/'live.sqlite3');self.traffic_history=TrafficHistory(BASE/'traffic.sqlite3',cfg.get('traffic_days',30));self.availability=n71.Availability(BASE/'availability.sqlite3');self.n71_due=0;self.n71_busy=False;self.n71_state={};self.n71_quota_due=0;self.n71_quota_busy=False;self.n71_quota_state={};self.n71_report_due=0;self.n71_report_busy=False;self.traffic_due=0;self.traffic_record_error='';self.watchdog=Watchdog(BASE/'watch.sqlite3',lambda host,v:self.events.put(lambda:self.watch_done(host,v)));self.watch_outages={};self.watch_alerted=set();self.recovery_since={};self.recovery_sample={};self.notifier=Notifier();self.telegram_token='';self.telegram_chat='';self.last_backup=0;self.rule_cooldowns={}
         root.title(NAME+' '+VERSION); root.geometry('390x480'); root.minsize(360,390); root.protocol('WM_DELETE_WINDOW',self.hide); root.withdraw(); self.identity_pool=ThreadPoolExecutor(max_workers=3,thread_name_prefix='identity'); self.identity_pending=set(); self.identity_cache={}; self.identity_host=cfg['host']; self.identity_epoch=0
         try: root.iconphoto(True,self._tk_icon())
         except Exception: pass
@@ -568,9 +569,64 @@ class App:
                 if old and old!=d.ip_text and d.ip_text not in ('','—','-'):
                     self.emit_rule_event('ip','IP изменился: '+self.name(d)+' • '+d.ip_text,d);pc.history_event(m,'Смена IP',old+' → '+d.ip_text);self.log('IP изменился: '+self.name(d)+' • '+old+' → '+d.ip_text);self.telegram('IP изменился: '+self.name(d)+' • '+d.ip_text,'device')
         self.online_seen=online; self.seen_session=True; self.rows=rows; self.discover_names()
+    def network71_tick(self,now):
+        if self.closing:return
+        host=self.cfg['host'];days=self.cfg.get('traffic_days',30)
+        targets=copy.deepcopy(self.cfg.get('availability_targets',[]))
+        if targets and not self.n71_busy and now>=self.n71_due:
+            self.n71_due=now+60;self.n71_busy=True
+            def probe_worker():
+                try:rows=self.availability.collect(host,targets,days)
+                except Exception:rows=None;logging.exception('availability history')
+                def done():
+                    self.n71_busy=False
+                    if rows is None or host!=self.cfg['host'] or self.closing:return
+                    active={t['id']:t for t in self.cfg.get('availability_targets',[])}
+                    for id,ok,ms in rows:
+                        if id not in active or active[id]!=next((t for t in targets if t['id']==id),None):continue
+                        key=(host,id);state,event=n71.transition(self.n71_state.get(key,(0,False)),ok);self.n71_state[key]=state
+                        if event:
+                            msg='Мониторинг: '+active[id]['name']+' ('+active[id]['ip']+') '+('восстановлен ответ' if event=='restore' else '3 проверки без ответа')
+                            self.log(msg);self.telegram(msg,'availability-'+id+'-'+event)
+                            if self.tray and self.cfg.get('notify',True):
+                                try:self.tray.notify(msg,NAME)
+                                except Exception:pass
+                self.events.put(done)
+            threading.Thread(target=probe_worker,daemon=True).start()
+        limits=copy.deepcopy(self.cfg.get('traffic_limits',[]))
+        if limits and self.cfg.get('traffic_recording',True) and not self.n71_quota_busy and now>=self.n71_quota_due:
+            self.n71_quota_due=now+300;self.n71_quota_busy=True;devices=copy.deepcopy(self.cfg['devices'])
+            def quota_worker():
+                try:rows=[n71.quota(self.traffic_history,host,r,devices) for r in limits]
+                except Exception:rows=[];logging.exception('traffic limits')
+                def done():
+                    self.n71_quota_busy=False
+                    if host!=self.cfg['host'] or self.closing:return
+                    active={r['id']:r for r in self.cfg.get('traffic_limits',[])}
+                    for row in rows:
+                        id=row['id'];rule=active.get(id)
+                        if not rule or rule!=next((r for r in limits if r['id']==id),None):continue
+                        key=(host,id,row['start']);level=n71.threshold(row['percent'])
+                        if level>self.n71_quota_state.get(key,0):
+                            self.n71_quota_state[key]=level;msg=f'Лимит трафика {rule["key"] or "WAN"}: {level}% (наблюдаемый объём)';self.log(msg);self.telegram(msg,'quota-'+id+'-'+str(level))
+                            if self.tray and self.cfg.get('notify',True):
+                                try:self.tray.notify(msg,NAME)
+                                except Exception:pass
+                self.events.put(done)
+            threading.Thread(target=quota_worker,daemon=True).start()
+        if self.cfg.get('auto_reports',False) and not self.n71_report_busy and now>=self.n71_report_due:
+            self.n71_report_due=now+3600;self.n71_report_busy=True
+            def report_worker():
+                try:
+                    today=datetime.now().replace(hour=0,minute=0,second=0,microsecond=0);month=today.replace(day=1);prev=(month-timedelta(days=1)).replace(day=1);folder=BASE/'reports'/host
+                    for label,start,end in [('day-'+(today-timedelta(days=1)).strftime('%Y-%m-%d'),today-timedelta(days=1),today),('month-'+prev.strftime('%Y-%m'),prev,month)]:
+                        if not all((folder/(label+ext)).exists() for ext in ('.xlsx','.pdf')):n71.report_files(self.traffic_history,host,int(start.timestamp()),int(end.timestamp()),folder,label)
+                except Exception:logging.exception('scheduled report')
+                self.events.put(lambda:setattr(self,'n71_report_busy',False))
+            threading.Thread(target=report_worker,daemon=True).start()
     def tick(self):
         if self.closing:return
-        now=time.monotonic()
+        now=time.monotonic();self.network71_tick(now)
         if self.cfg.get('daily_backup',False) and now-self.last_backup>=3600:
             self.last_backup=now
             try:

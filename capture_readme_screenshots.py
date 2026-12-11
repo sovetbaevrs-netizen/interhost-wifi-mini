@@ -111,8 +111,8 @@ def main():
 
     names=[
         ('01-overview.png','Обзор сети'),('02-devices.png','Устройства и фильтры'),('03-device-card.png','Редактирование карточки устройства'),
-        ('04-speed.png','История скорости интернета'),('05-professional-center.png','Центр Network Pro 7.0'),('06-groups.png','Менеджер групп'),('07-automation.png','Конструктор событийных правил'),('08-traffic-analysis.png','Аналитика трафика за период'),('09-traffic-rating.png','Рейтинг потребления трафика')]
-    gallery='<!-- screenshots:start -->\n## Скриншоты интерфейса\n\nСнимки реальных окон версии 7.0, автоматически полученные в Tkinter под Linux/Xvfb на демонстрационных данных, без подключения к физическому роутеру. Внешний вид окон Windows может немного отличаться. IP, MAC, показатели скорости и имена устройств на снимках — условные.\n\n'
+        ('04-speed.png','История скорости интернета'),('05-professional-center.png','Центр Network Pro 7.1'),('06-groups.png','Менеджер групп'),('07-automation.png','Конструктор событийных правил'),('08-traffic-analysis.png','Аналитика трафика за период'),('09-traffic-rating.png','Рейтинг потребления трафика')]
+    gallery='<!-- screenshots:start -->\n## Скриншоты интерфейса\n\nСнимки реальных окон версии 7.1, автоматически полученные в Tkinter под Linux/Xvfb на демонстрационных данных, без подключения к физическому роутеру. Внешний вид окон Windows может немного отличаться. IP, MAC, показатели скорости и имена устройств на снимках — условные.\n\n'
     for filename,title in names:
         gallery+=f'### {title}\n\n![{title}](docs/screenshots/{filename})\n\n'
     gallery+='<!-- screenshots:end -->\n\n'
@@ -121,7 +121,7 @@ def main():
         a=s.index('<!-- screenshots:start -->');b=s.index('<!-- screenshots:end -->',a)+len('<!-- screenshots:end -->')
         s=s[:a]+gallery+s[b:].lstrip('\n')
     else:
-        marker='## Что нового в версии 7.0'
+        marker='## Что нового в версии 7.1'
         if marker not in s:raise RuntimeError('README marker not found')
         s=s.replace(marker,gallery+marker,1)
     p.write_text(s,encoding='utf-8')
