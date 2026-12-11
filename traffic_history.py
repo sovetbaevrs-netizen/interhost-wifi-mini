@@ -72,15 +72,23 @@ class TrafficHistory:
         self.path=Path(path);self.path.parent.mkdir(parents=True,exist_ok=True)
     def connect(self):
         db=sqlite3.connect(self.path,timeout=10)
-        db.execute('CREATE TABLE IF NOT EXISTS samples (host TEXT, ts INTEGER, mac TEXT, name TEXT, dl INTEGER, ul INTEGER, down REAL, up REAL, elapsed INTEGER, PRIMARY KEY(host,ts,mac))')
-        db.execute('CREATE TABLE IF NOT EXISTS baseline (host TEXT, mac TEXT, ts INTEGER, dl INTEGER, ul INTEGER, ds TEXT NOT NULL DEFAULT '', us TEXT NOT NULL DEFAULT '', PRIMARY KEY(host,mac))')
-        db.execute('CREATE TABLE IF NOT EXISTS checkpoint (host TEXT PRIMARY KEY, ts INTEGER, uptime REAL)')
-        columns={c[1] for c in db.execute('PRAGMA table_info(baseline)')}
-        for col in ('ds','us'):
-            if col not in columns:db.execute(f"ALTER TABLE baseline ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
-        db.execute('CREATE INDEX IF NOT EXISTS traffic_mac_ts ON samples(host,mac,ts)')
-        db.execute('CREATE INDEX IF NOT EXISTS traffic_expiry ON samples(ts)')
-        return db
+        try:
+            # Serialize schema initialization/migration across reader and collector.
+            # Commit before returning so callers may begin their own transaction.
+            with db:
+                db.execute('BEGIN IMMEDIATE')
+                db.execute('CREATE TABLE IF NOT EXISTS samples (host TEXT, ts INTEGER, mac TEXT, name TEXT, dl INTEGER, ul INTEGER, down REAL, up REAL, elapsed INTEGER, PRIMARY KEY(host,ts,mac))')
+                db.execute("CREATE TABLE IF NOT EXISTS baseline (host TEXT, mac TEXT, ts INTEGER, dl INTEGER, ul INTEGER, ds TEXT NOT NULL DEFAULT '', us TEXT NOT NULL DEFAULT '', PRIMARY KEY(host,mac))")
+                db.execute('CREATE TABLE IF NOT EXISTS checkpoint (host TEXT PRIMARY KEY, ts INTEGER, uptime REAL)')
+                columns={c[1] for c in db.execute('PRAGMA table_info(baseline)')}
+                for col in ('ds','us'):
+                    if col not in columns:db.execute(f"ALTER TABLE baseline ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+                db.execute('CREATE INDEX IF NOT EXISTS traffic_mac_ts ON samples(host,mac,ts)')
+                db.execute('CREATE INDEX IF NOT EXISTS traffic_expiry ON samples(ts)')
+            return db
+        except BaseException:
+            db.close()
+            raise
     def add(self,host,rows,uptime=None,now=None):
         ts=int(time.time() if now is None else now)
         with closing(self.connect()) as db,db:

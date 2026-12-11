@@ -62,3 +62,30 @@ class TrafficTests(unittest.TestCase):
             self.assertEqual(r['download'],30);self.assertEqual(r['upload'],10)
             self.assertEqual(r['peak_down'],4);self.assertEqual(r['timeline'][0][3],3.5)
             self.assertEqual(h.report('x',b,b+120,3600,'A')['upload'],None)
+
+    def test_legacy_schema_migration_preserves_data(self):
+        import sqlite3
+        from contextlib import closing
+        with tempfile.TemporaryDirectory() as t:
+            path=Path(t)/'legacy.db';b=1700000000
+            with closing(sqlite3.connect(path)) as db,db:
+                db.execute('CREATE TABLE baseline (host TEXT, mac TEXT, ts INTEGER, dl INTEGER, ul INTEGER, PRIMARY KEY(host,mac))')
+                db.execute('INSERT INTO baseline VALUES (?,?,?,?,?)',('x','A',b,10,20))
+            h=TrafficHistory(path)
+            with closing(h.connect()) as db:
+                self.assertEqual(db.execute('SELECT host,mac,ts,dl,ul,ds,us FROM baseline').fetchone(),('x','A',b,10,20,'',''))
+                self.assertFalse(db.in_transaction)
+            h.add('x',[('A','a',10,20,1,2)],now=b)
+            h.add('x',[('A','a',30,50,1,2)],now=b+60)
+            r=h.report('x',b,b+120,60)
+            self.assertEqual((r['download'],r['upload']),(20,30))
+    def test_schema_failure_closes_connection(self):
+        import sqlite3
+        from unittest.mock import MagicMock,patch
+        with tempfile.TemporaryDirectory() as t:
+            h=TrafficHistory(Path(t)/'t.db')
+            conn=MagicMock()
+            conn.execute.side_effect=sqlite3.OperationalError('test schema failure')
+            with patch('traffic_history.sqlite3.connect',return_value=conn):
+                with self.assertRaises(sqlite3.OperationalError):h.connect()
+            conn.close.assert_called_once()
