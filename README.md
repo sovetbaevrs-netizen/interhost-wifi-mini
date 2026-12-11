@@ -55,6 +55,14 @@ INTERHOST Network Pro — бесплатная программа с откры�
 
 ![Конструктор событийных правил](docs/screenshots/07-automation.png)
 
+### Аналитика трафика за период
+
+![Аналитика трафика за период](docs/screenshots/08-traffic-analysis.png)
+
+### Рейтинг потребления трафика
+
+![Рейтинг потребления трафика](docs/screenshots/09-traffic-rating.png)
+
 <!-- screenshots:end -->
 
 ## Что нового в версии 7.0
