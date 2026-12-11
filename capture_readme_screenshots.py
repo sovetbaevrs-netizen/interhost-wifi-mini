@@ -74,13 +74,42 @@ def main():
         dialog_capture(root,p.professional_window,'05-professional-center.png')
         dialog_capture(root,p.groups_window,'06-groups.png')
         dialog_capture(root,p.event_rules_window,'07-automation.png')
+        # Seed a full day of synthetic counters, then query the actual UI.
+        from traffic_history import WAN
+        import math
+        stamp=int(time.time())-86400
+        counters=[(0,0) for _ in labels]
+        for i in range(481):
+            rows=[]
+            for j,(category,group) in enumerate(labels):
+                down=max(0,((j+1)*1.2+4*math.sin(i/18+j)+3*math.sin(i/7))*1e6)
+                up=down*(.13+j*.025)
+                oldd,oldu=counters[j];counters[j]=(oldd+int(down*180/8),oldu+int(up*180/8))
+                rows.append((f'02:00:00:00:00:{20+j}',app.name(app.rows[j]) if j<len(app.rows) else category,*counters[j],down,up))
+            rows.append((WAN,'WAN (роутер)',sum(r[2] for r in rows),sum(r[3] for r in rows),sum(r[4] for r in rows),sum(r[5] for r in rows)))
+            app.traffic_history.add(cfg['host'],rows,10000+i*180,now=stamp+i*180)
+        p.select('Трафик');p.traffic_book.select(p.ta_page);p.ta_period.set('24 часа');root.update()
+        until=time.monotonic()+20
+        while p.ta_result is None and time.monotonic()<until:
+            root.update();time.sleep(.025)
+        assert p.ta_result is not None,p.ta_status.get()
+        assert p.ta_result['download']>0 and p.ta_result['samples']>=470
+        capture(root,'08-traffic-analysis.png',root)
+        p.ta_detail_book.select(p.ta_rating_page);root.update()
+        capture(root,'09-traffic-rating.png',root)
+        from openpyxl import load_workbook
+        report=Path(tmp)/'traffic-analysis.xlsx'
+        with patch('traffic_views.filedialog.asksaveasfilename',return_value=str(report)):
+            p.traffic_export(True)
+        assert report.exists(),p.ta_status.get()
+        wb=load_workbook(report);assert len(wb['По времени']._charts)==2;wb.close()
         app.closing=True
         for job in root.tk.call('after','info'):root.after_cancel(job)
         app.hotkey.stop();app.identity_pool.shutdown(wait=False,cancel_futures=True);root.destroy()
 
     names=[
         ('01-overview.png','Обзор сети'),('02-devices.png','Устройства и фильтры'),('03-device-card.png','Редактирование карточки устройства'),
-        ('04-speed.png','История скорости интернета'),('05-professional-center.png','Центр Network Pro 7.0'),('06-groups.png','Менеджер групп'),('07-automation.png','Конструктор событийных правил')]
+        ('04-speed.png','История скорости интернета'),('05-professional-center.png','Центр Network Pro 7.0'),('06-groups.png','Менеджер групп'),('07-automation.png','Конструктор событийных правил'),('08-traffic-analysis.png','Аналитика трафика за период'),('09-traffic-rating.png','Рейтинг потребления трафика')]
     gallery='<!-- screenshots:start -->\n## Скриншоты интерфейса\n\nСнимки реальных окон версии 7.0, автоматически полученные в Tkinter под Linux/Xvfb на демонстрационных данных, без подключения к физическому роутеру. Внешний вид окон Windows может немного отличаться. IP, MAC, показатели скорости и имена устройств на снимках — условные.\n\n'
     for filename,title in names:
         gallery+=f'### {title}\n\n![{title}](docs/screenshots/{filename})\n\n'

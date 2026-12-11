@@ -36,3 +36,29 @@ class TrafficTests(unittest.TestCase):
     def test_period(self):
         self.assertEqual(range_params('1 час','Авто','','',now=1700000000)[2],300)
         with self.assertRaises(ValueError):range_params('30 дней','5 минут','','',now=1700000000)
+
+    def test_source_change_and_independent_directions(self):
+        with tempfile.TemporaryDirectory() as t:
+            h=TrafficHistory(Path(t)/'t.db');b=1700000000
+            h.add('x',[('A','a',100,50,1,2,'devicelist','devicelist')],now=b)
+            h.add('x',[('A','a',10000,60,1,2,'status.dev','devicelist')],now=b+60)
+            h.add('x',[('A','a',10020,None,1,2,'status.dev','')],now=b+120)
+            h.add('x',[('A','a',10030,100,1,2,'status.dev','devicelist')],now=b+180)
+            r=h.report('x',b,b+240,60)
+            self.assertEqual(r['download'],30);self.assertEqual(r['upload'],10)
+            self.assertEqual(r['valid_down'],2);self.assertEqual(r['valid_up'],1)
+    def test_aligned_buckets(self):
+        from datetime import datetime
+        from traffic_history import bucket_origin
+        start=int(datetime(2026,12,11,9,17,12).timestamp())
+        self.assertEqual(datetime.fromtimestamp(bucket_origin(start,3600)).strftime('%H:%M:%S'),'09:00:00')
+        self.assertEqual(datetime.fromtimestamp(bucket_origin(start,86400)).strftime('%H:%M:%S'),'00:00:00')
+    def test_rate_sums_and_missing(self):
+        with tempfile.TemporaryDirectory() as t:
+            h=TrafficHistory(Path(t)/'t.db');b=1700000000
+            h.add('x',[('A','a',10,None,1000000,None),('B','b',30,30,2000000,1000000)],now=b)
+            h.add('x',[('A','a',20,None,3000000,None),('B','b',50,40,1000000,1000000)],now=b+60)
+            r=h.report('x',b,b+120,3600)
+            self.assertEqual(r['download'],30);self.assertEqual(r['upload'],10)
+            self.assertEqual(r['peak_down'],4);self.assertEqual(r['timeline'][0][3],3.5)
+            self.assertEqual(h.report('x',b,b+120,3600,'A')['upload'],None)

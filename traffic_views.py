@@ -9,7 +9,7 @@ import telemetry as tm
 from traffic_history import WAN,RETENTION,csv_safe
 
 PERIODS={'1 час':3600,'6 часов':21600,'24 часа':86400,'7 дней':604800,'30 дней':2592000}
-STEPS={'5 минут':300,'15 минут':900,'1 час':3600,'6 часов':21600,'1 день':86400}
+STEPS={'1 минута':60,'5 минут':300,'15 минут':900,'1 час':3600,'6 часов':21600,'1 день':86400}
 COLORS=('#28B8A6','#E5A447','#9B8BEA','#5C9BE1','#E66F83','#8BC46A','#91A4AA','#BA9271')
 
 def range_params(period,granularity,first,last,now=None):
@@ -25,13 +25,13 @@ def range_params(period,granularity,first,last,now=None):
         end=min(end,now+1)
     else:
         end=now+1;start=end-PERIODS[period]
-    if end<=start or end-start>RETENTION+60:raise ValueError('Выберите период до 30 дней в пределах текущего времени.')
+    if start<now-RETENTION-60 or end<=start or end-start>RETENTION+60:raise ValueError('Выберите период до 30 дней в пределах текущего времени.')
     if granularity=='Авто':
         span=end-start;step=300 if span<=3600 else 900 if span<=21600 else 3600 if span<=86400 else 21600 if span<=604800 else 86400
     else:step=STEPS[granularity]
     if math.ceil((end-start)/step)>750:raise ValueError('Слишком много интервалов. Выберите более крупную детализацию.')
-    # Align preset reports to natural local hour/day boundaries where practical.
-    # Preserve exact requested boundaries for custom ranges and rolling presets.
+    # Storage aligns buckets to local clock boundaries and excludes data
+    # outside the exact requested interval.
     return start,end,step
 
 def combined(d,u):
@@ -122,8 +122,8 @@ class TrafficViews:
         for i,label in enumerate(('Получено','Отправлено','Пик загрузки','Пик отдачи')):
             f=ttk.LabelFrame(cards,text=label,padding=4);f.grid(row=0,column=i,sticky='nsew',padx=2);cards.columnconfigure(i,weight=1)
             v=tk.StringVar(value='—');self.ta_values.append(v);ttk.Label(f,textvariable=v,font=('Segoe UI',13,'bold')).pack(anchor='w')
-        book=ttk.Notebook(p);book.pack(fill='both',expand=True)
-        graphs=ttk.Frame(book);timeline=ttk.Frame(book);devices=ttk.Frame(book);book.add(graphs,text='Графики');book.add(timeline,text='По времени');book.add(devices,text='Рейтинг / доли')
+        book=ttk.Notebook(p);self.ta_detail_book=book;book.pack(fill='both',expand=True)
+        graphs=ttk.Frame(book);timeline=ttk.Frame(book);devices=ttk.Frame(book);self.ta_rating_page=devices;book.add(graphs,text='Графики');book.add(timeline,text='По времени');book.add(devices,text='Рейтинг / доли')
         self.ta_charts=[]
         for label in ('Объём по интервалам · ГБ','Средняя и пиковая скорость · Мбит/с'):
             ttk.Label(graphs,text=label,style='Muted.TLabel').pack(anchor='w')
@@ -136,7 +136,7 @@ class TrafficViews:
         ttk.Button(foot,text='CSV отчёт',command=lambda:self.traffic_export(False)).pack(side='left',padx=2)
         ttk.Button(foot,text='Excel отчёт',command=lambda:self.traffic_export(True)).pack(side='left',padx=2)
         ttk.Label(foot,text='Объёмы — наблюдаемые приращения; пропуски не считаются нулём.',style='Muted.TLabel',wraplength=560).pack(side='left',padx=6)
-        for var in (self.ta_period,self.ta_step,self.ta_scope):
+        for var in (self.ta_period,self.ta_step,self.ta_scope,self.ta_first,self.ta_last):
             var.trace_add('write',lambda *_:self.traffic_schedule_query())
 
     def ta_record_changed(self):
@@ -154,7 +154,7 @@ class TrafficViews:
         self.ta_status.set('История выбранного роутера.');self.traffic_draw_analytics()
 
     def traffic_schedule_query(self):
-        self.ta_due=0
+        self.ta_generation+=1;self.ta_result=None;self.ta_due=0
         if hasattr(self,'ta_page') and self.ta_page.winfo_exists():self.ta_page.after_idle(self.traffic_analytics_refresh_if_visible)
 
     def traffic_analytics_refresh_if_visible(self):
@@ -172,25 +172,28 @@ class TrafficViews:
         except ValueError as e:self.ta_status.set(str(e));self.ta_due=time.monotonic()+15;return
         selected=self.ta_scope.get();mac=WAN if selected=='WAN (роутер)' else self.ta_scopes.get(selected,'')
         unit=a.cfg.get('rate_unit','bit/s');generation=self.ta_generation
-        self.ta_busy=True;self.ta_due=time.monotonic()+20;self.ta_status.set('Чтение истории…')
+        self.ta_result=None;self.ta_busy=True;self.ta_due=time.monotonic()+20;self.ta_status.set('Чтение истории…')
         def read():
+            a.traffic_history.prune()
             return a.traffic_history.devices(host),a.traffic_history.report(host,start,end,step,mac,unit)
         def done(result):
             self.ta_busy=False
-            if generation!=self.ta_generation or host!=a.cfg['host']:self.ta_due=0;return
+            if generation!=self.ta_generation or host!=a.cfg['host'] or unit!=a.cfg.get('rate_unit','bit/s'):self.ta_due=0;return
             if selected!=self.ta_scope.get():self.ta_due=0;return
             rows,report=result;names={m:a.cfg['devices'].get(m,{}).get('name') or n for m,n in rows}
             self.ta_scopes={f'{names[m]} · {m}':m for m,n in rows}
             self.ta_combo.configure(values=('Все устройства (сумма)','WAN (роутер)',*self.ta_scopes))
             if mac and mac!=WAN:
                 label=next((k for k,v in self.ta_scopes.items() if v==mac),None)
-                if label and label!=selected:self.ta_scope.set(label)
+                if label and label!=selected:
+                    self.ta_scope.set(label);self.ta_due=0;return
             report['top']=[(m,names.get(m,n),*r) for m,n,*r in report['top']]
             report['host']=host;report['scope']=selected;report['start']=start;report['end']=end;report['step']=step
             self.ta_result=report;self.ta_host=host;self.traffic_render_analytics()
         def error(msg):
             self.ta_busy=False
             if generation==self.ta_generation:self.ta_status.set('Ошибка истории: '+msg)
+            else:self.ta_due=0
         self.pro_task(self.window,read,done,error)
 
     def traffic_render_analytics(self):
@@ -223,7 +226,8 @@ class TrafficViews:
 
     def traffic_export(self,xlsx=False):
         r=self.ta_result
-        if not r or r.get('host')!=self.app.cfg['host']:return
+        if not r or r.get('host')!=self.app.cfg['host']:
+            self.ta_status.set('Дождитесь актуального отчёта или нажмите «Обновить».');return
         ext='.xlsx' if xlsx else '.csv'
         path=filedialog.asksaveasfilename(parent=self.window,defaultextension=ext,initialfile='traffic-analysis'+ext,filetypes=[('Excel' if xlsx else 'CSV','*'+ext)])
         if not path:return
