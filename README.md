@@ -63,6 +63,18 @@ INTERHOST Network Pro — бесплатная программа с откры�
 
 ![Рейтинг потребления трафика](docs/screenshots/09-traffic-rating.png)
 
+### Мониторинг устройств
+
+![Мониторинг устройств](docs/screenshots/10-monitor.png)
+
+### Лимиты трафика
+
+![Лимиты трафика](docs/screenshots/11-quotas.png)
+
+### Тепловая карта
+
+![Тепловая карта](docs/screenshots/12-heatmap.png)
+
 <!-- screenshots:end -->
 
 ## Что нового в версии 7.0
