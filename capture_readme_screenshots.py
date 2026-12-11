@@ -105,13 +105,16 @@ def main():
             p.traffic_export(True)
         assert report.exists(),p.ta_status.get()
         wb=load_workbook(report);assert len(wb['По времени']._charts)==2;wb.close()
+        dialog_capture(root,p.availability_window,'10-monitor.png')
+        dialog_capture(root,p.quota_window,'11-quotas.png')
+        dialog_capture(root,p.heatmap_window,'12-heatmap.png')
         app.closing=True
         for job in root.tk.call('after','info'):root.after_cancel(job)
         app.hotkey.stop();app.identity_pool.shutdown(wait=False,cancel_futures=True);root.destroy()
 
     names=[
         ('01-overview.png','Обзор сети'),('02-devices.png','Устройства и фильтры'),('03-device-card.png','Редактирование карточки устройства'),
-        ('04-speed.png','История скорости интернета'),('05-professional-center.png','Центр Network Pro 7.1'),('06-groups.png','Менеджер групп'),('07-automation.png','Конструктор событийных правил'),('08-traffic-analysis.png','Аналитика трафика за период'),('09-traffic-rating.png','Рейтинг потребления трафика')]
+        ('04-speed.png','История скорости интернета'),('05-professional-center.png','Центр Network Pro 7.1'),('06-groups.png','Менеджер групп'),('07-automation.png','Конструктор событийных правил'),('08-traffic-analysis.png','Аналитика трафика за период'),('09-traffic-rating.png','Рейтинг потребления трафика'),('10-monitor.png','Мониторинг устройств'),('11-quotas.png','Лимиты трафика'),('12-heatmap.png','Тепловая карта')]
     gallery='<!-- screenshots:start -->\n## Скриншоты интерфейса\n\nСнимки реальных окон версии 7.1, автоматически полученные в Tkinter под Linux/Xvfb на демонстрационных данных, без подключения к физическому роутеру. Внешний вид окон Windows может немного отличаться. IP, MAC, показатели скорости и имена устройств на снимках — условные.\n\n'
     for filename,title in names:
         gallery+=f'### {title}\n\n![{title}](docs/screenshots/{filename})\n\n'

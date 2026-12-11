@@ -39,3 +39,14 @@ class Network71Tests(unittest.TestCase):
             h.add('x',[('A','a',200,200,1,2)],now=b+60)
             h.prune(now=b+90*86400)
             self.assertEqual(h.report('x',b,b+120,60)['download'],100)
+
+    def test_health(self):
+        from network71 import health_score
+        self.assertEqual(health_score({'a':(4,3,1,2),'b':(5,5,1,2),'c':(1,0,None,None)},['a','b','c']),(87.5,2,3))
+        self.assertEqual(health_score({},['a']),(None,0,1))
+    def test_group_quota_rename(self):
+        from professional_core import group_change
+        cfg={'groups':['Без группы','Office'],'devices':{},'rules':[],'traffic_limits':[{'scope':'Группа','key':'Office'}]}
+        group_change(cfg,'rename','Office','Work',lambda:True)
+        self.assertEqual(cfg['traffic_limits'][0]['key'],'Work')
+        with self.assertRaises(ValueError):group_change(cfg,'delete','Work','',lambda:True)

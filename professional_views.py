@@ -345,7 +345,7 @@ class ProfessionalViews:
         def done(result):
             tag,url=result;link[0]=url
             status.set('Доступна версия '+tag if pc.version_tuple(tag)>pc.version_tuple('7.1') else 'Установлена актуальная или более новая версия: 7.1.')
-        self.bar(f,[('Открыть релиз',lambda:webbrowser.open(link[0]) if link[0] else None),('Все релизы',lambda:webbrowser.open('https://github.com/sovetbaevrs-netizen/interhost-wifi-mini/releases')),('Закрыть',w.destroy)])
+        self.bar(f,[('Открыть релиз',lambda:webbrowser.open(link[0]) if link[0] else None),('Скачать с SHA-256',lambda:(w.destroy(),self.verified_update_window())),('Все релизы',lambda:webbrowser.open('https://github.com/sovetbaevrs-netizen/interhost-wifi-mini/releases')),('Закрыть',w.destroy)])
         self.pro_task(w,pc.latest_release,done,lambda msg:status.set('Не удалось проверить опубликованный релиз: '+msg))
 
     def router_options(self):

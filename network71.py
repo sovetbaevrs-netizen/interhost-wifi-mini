@@ -168,3 +168,64 @@ def report_files(history,host,start,end,folder,label):
     x=folder/(label+'.xlsx');p=folder/(label+'.pdf')
     xlsx(x,host,rows,[],[]);pdf(p,host,rows,[],[])
     return str(x),str(p)
+
+
+def health_score(stats,ids):
+    """Unweighted average of per-target successful probe ratios (not an SLA)."""
+    values=[]
+    for id in ids:
+        count,success,*_=stats.get(id,(0,None))
+        if count>=3 and success is not None:values.append(100*success/count)
+    return (round(sum(values)/len(values),1) if values else None,len(values),len(ids))
+
+def release_asset():
+    import urllib.request,re
+    from professional_core import version_tuple
+    url='https://api.github.com/repos/sovetbaevrs-netizen/interhost-wifi-mini/releases/latest'
+    req=urllib.request.Request(url,headers={'User-Agent':'INTERHOST-Network-Pro','Accept':'application/vnd.github+json'})
+    with urllib.request.urlopen(req,timeout=12) as r:
+        data=json.loads(r.read(1024*1024))
+    tag=str(data.get('tag_name',''))
+    if not re.fullmatch(r'v\d+(?:\.\d+){1,3}',tag):raise ValueError('Неизвестная версия релиза')
+    asset=next((a for a in data.get('assets',[]) if a.get('name')=='INTERHOST_Network_Pro.exe'),None)
+    if not asset:raise ValueError('В релизе отсутствует EXE')
+    digest=str(asset.get('digest',''))
+    if not re.fullmatch(r'sha256:[a-f0-9]{64}',digest):raise ValueError('GitHub не предоставил SHA-256 файла')
+    size=int(asset.get('size',0))
+    if not 0<size<=250*1024*1024:raise ValueError('Недопустимый размер файла')
+    return {'tag':tag,'digest':digest[7:],'size':size,'url':'https://github.com/sovetbaevrs-netizen/interhost-wifi-mini/releases/download/'+tag+'/INTERHOST_Network_Pro.exe'}
+
+def download_release(asset,path):
+    import hashlib,urllib.request
+    from urllib.parse import urlsplit
+    path=Path(path);tmp=path.with_name(path.name+'.partial')
+    if path.exists() or tmp.exists():raise FileExistsError('Выберите новое имя файла, существующий EXE не перезаписывается.')
+    # Only the repository's release URL, followed by GitHub's HTTPS CDN.
+    import re
+    tag=asset['tag']
+    if not re.fullmatch(r'v\d+(?:\.\d+){1,3}',tag):raise ValueError('Недопустимый тег')
+    expected='https://github.com/sovetbaevrs-netizen/interhost-wifi-mini/releases/download/'+tag+'/INTERHOST_Network_Pro.exe'
+    if asset['url']!=expected:raise ValueError('Недопустимый URL')
+    class Redirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self,req,fp,code,msg,headers,newurl):
+            p=urlsplit(newurl)
+            if p.scheme!='https' or p.hostname not in ('github.com','release-assets.githubusercontent.com','objects.githubusercontent.com','github-releases.githubusercontent.com') or p.username or p.password:
+                raise ValueError('Неподдерживаемый адрес перенаправления')
+            return super().redirect_request(req,fp,code,msg,headers,newurl)
+    opener=urllib.request.build_opener(Redirect())
+    hash=hashlib.sha256();total=0
+    try:
+        with opener.open(urllib.request.Request(expected,headers={'User-Agent':'INTERHOST-Network-Pro'}),timeout=30) as r,tmp.open('xb') as f:
+            while True:
+                block=r.read(1024*1024)
+                if not block:break
+                total+=len(block)
+                if total>asset['size']:raise ValueError('Размер не совпал с метаданными GitHub')
+                hash.update(block);f.write(block)
+        if total!=asset['size'] or hash.hexdigest()!=asset['digest']:raise ValueError('Размер или SHA-256 не совпали')
+        # No launching, self-overwrite or elevation; move only after verification.
+        if path.exists():raise FileExistsError('Файл уже существует')
+        tmp.rename(path)
+        return str(path)
+    finally:
+        if tmp.exists():tmp.unlink()

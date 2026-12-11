@@ -40,7 +40,7 @@ jobs:
           path: dist/INTERHOST_Network_Pro.exe
           if-no-files-found: error
   release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[release 7.1]')))
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -54,10 +54,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v7.1' }}
+          TARGET: ${{ github.sha }}
         run: |
           if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/INTERHOST_Network_Pro.exe --repo "$GH_REPO" --clobber
           else
-            gh release create "$TAG" dist/INTERHOST_Network_Pro.exe --repo "$GH_REPO" --verify-tag --title "INTERHOST Network Pro $TAG" --generate-notes
+            gh release create "$TAG" dist/INTERHOST_Network_Pro.exe --repo "$GH_REPO" --target "$TARGET" --title "INTERHOST Network Pro $TAG" --generate-notes
           fi

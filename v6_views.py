@@ -119,13 +119,28 @@ class ViewsV6:
     def analyzer_window(self):
         import smart_tools
         a=self.app;w=a.dialog(self.window);w.title('Анализатор Wi-Fi');w.geometry('690x490');f=ttk.Frame(w,padding=10);f.pack(fill='both',expand=True);note=tk.StringVar(value='Сканирование через Wi-Fi адаптер Windows');ttk.Label(f,textvariable=note,wraplength=570).pack(anchor='w');canvas=tk.Canvas(f,height=115,highlightthickness=0,bg='#18292D' if a.cfg['dark'] else '#FFFFFF');canvas.pack(fill='x');table=self.table(f,[('ssid','SSID',190),('bssid','BSSID',155),('signal','Сигнал %',85),('channel','Канал',70),('band','Диапазон',95)]);busy=[False];cache=[]
+        band=tk.StringVar(value='Все')
+        ttk.Combobox(f,textvariable=band,values=('Все','2,4 ГГц','5 ГГц','6 ГГц'),state='readonly',width=12).pack(anchor='w',before=canvas)
         def draw(e=None):
-            canvas.delete('all');width=canvas.winfo_width();height=canvas.winfo_height();counts={i:0 for i in range(1,15)}
+            canvas.delete('all');width=canvas.winfo_width();height=canvas.winfo_height();counts={};signals={}
             for r in cache:
-                if r['channel'] in counts and not ('6' in r['band'] or '5' in r['band']):counts[r['channel']]+=1
-            peak=max([1]+list(counts.values()));step=max(1,(width-30)/14)
-            for i,n in counts.items():
-                x=15+(i-1)*step;y=height-20;canvas.create_rectangle(x+2,y-n/peak*(height-30),x+step-2,y,fill='#168F82',outline='');canvas.create_text(x+step/2,y+10,text=str(i),fill='#9BB1B3' if a.cfg['dark'] else '#52696E')
+                channel=r['channel'];b=str(r['band'] or '')
+                if channel is None:continue
+                label=('6 ГГц' if '6' in b else '5 ГГц' if '5' in b else '2,4 ГГц' if '2' in b else 'Неизвестно')
+                if band.get()!='Все' and band.get()!=label:continue
+                key=(label,channel);counts[key]=counts.get(key,0)+1
+                if r['signal'] is not None:signals[key]=max(signals.get(key,0),r['signal'])
+            keys=sorted(counts,key=lambda k:(k[0],k[1]));fg='#A5B9BB' if a.cfg['dark'] else '#52696E'
+            canvas.configure(bg='#18292D' if a.cfg['dark'] else '#FFFFFF')
+            if not keys:canvas.create_text(width/2,height/2,text='Нет данных по каналам',fill=fg);return
+            peak=max(counts.values());step=max(1,(width-20)/len(keys))
+            for i,key in enumerate(keys):
+                x=10+i*step;y=height-28;n=counts[key];canvas.create_rectangle(x+2,y-n/peak*(height-45),x+step-2,y,fill='#168F82',outline='')
+                if key in signals:yy=y-signals[key]/100*(height-45);canvas.create_line(x+2,yy,x+step-2,yy,fill='#E5A447',width=2)
+                if step>=20:canvas.create_text(x+step/2,y+9,text=str(key[1]),fill=fg,font=('Segoe UI',8))
+                if step>=38:canvas.create_text(x+step/2,y+20,text=key[0].split()[0],fill=fg,font=('Segoe UI',7))
+            canvas.create_text(5,4,anchor='nw',text='Столбцы — число BSSID; жёлтая отметка — максимум сигнала (%)',fill=fg,font=('Segoe UI',8))
+        band.trace_add('write',lambda *_:draw())
         canvas.bind('<Configure>',draw)
         def read():
             if busy[0]:return
@@ -136,7 +151,7 @@ class ViewsV6:
                 def done():
                     busy[0]=False
                     if not w.winfo_exists():return
-                    cache[:]=rows;self.fill(table,[(str(i),(r['ssid'],r['bssid'],r['signal'] if r['signal'] is not None else '—',r['channel'] or '—',r['band'] or '—')) for i,r in enumerate(rows)]);note.set(err or (f'Найдено BSSID: {len(rows)}. График: число видимых сетей по каналам 1–14, не измерение загрузки эфира.' if rows else 'Нет данных. Проверьте Wi-Fi адаптер и разрешение Windows на определение местоположения.'));draw()
+                    cache[:]=rows;self.fill(table,[(str(i),(r['ssid'],r['bssid'],r['signal'] if r['signal'] is not None else '—',r['channel'] or '—',r['band'] or '—')) for i,r in enumerate(rows)]);note.set(err or (f'Найдено BSSID: {len(rows)}. График: видимые BSSID и максимум сигнала по диапазонам и каналам, не измерение загрузки эфира.' if rows else 'Нет данных. Проверьте Wi-Fi адаптер и разрешение Windows на определение местоположения.'));draw()
                 a.events.put(done)
             threading.Thread(target=work,daemon=True).start()
         self.bar(f,[('Сканировать',read),('Закрыть',w.destroy)]);read()

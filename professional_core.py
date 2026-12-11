@@ -53,6 +53,8 @@ def group_change(cfg,op,old,new,persist):
             raise ValueError('Такая группа уже существует.')
     if op=='delete' and any(r.get('group')==old for r in cfg['rules']):
         raise ValueError('Сначала удалите или перенесите расписания этой группы.')
+    if op=='delete' and any(r.get('scope')=='Группа' and r.get('key')==old for r in cfg.get('traffic_limits',[])):
+        raise ValueError('Сначала удалите или перенесите лимиты этой группы.')
     def work():
         if op=='add':cfg['groups'].append(new)
         else:
@@ -62,7 +64,10 @@ def group_change(cfg,op,old,new,persist):
                 if m.get('group')==old:m['group']=new if op=='rename' else DEFAULT_GROUP
             for r in cfg['rules']:
                 if r.get('group')==old:r['group']=new
-    transaction(cfg,('groups','devices','rules'),work,persist)
+            for r in cfg.get('traffic_limits',[]):
+                if r.get('scope')=='Группа' and r.get('key')==old:r['key']=new
+    keys=('groups','devices','rules')+(('traffic_limits',) if 'traffic_limits' in cfg else ())
+    transaction(cfg,keys,work,persist)
 
 def local_net(host):
     return ipaddress.IPv4Network(local_address(host)+'/24',strict=False)

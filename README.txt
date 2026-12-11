@@ -15,12 +15,12 @@ INTERHOST Network Pro — бесплатная программа с откры�
 
 | Вариант | Ссылка |
 |---|---|
-| Готовый EXE (ZIP-артефакт GitHub Actions) | [Сборка 7.0 — Artifacts](https://github.com/sovetbaevrs-netizen/interhost-wifi-mini/actions/runs/48614854364#artifacts) |
-| Исходный код версии 7.0 | [ZIP](https://github.com/sovetbaevrs-netizen/interhost-wifi-mini/archive/683520796cc3e897dd63f0b30ccb3ec0867d914f.zip) |
+| Готовый EXE | [GitHub Releases](https://github.com/sovetbaevrs-netizen/interhost-wifi-mini/releases) |
+| Актуальный исходный код | [ZIP main](https://github.com/sovetbaevrs-netizen/interhost-wifi-mini/archive/refs/heads/main.zip) |
 | Опубликованные релизы | [GitHub Releases](https://github.com/sovetbaevrs-netizen/interhost-wifi-mini/releases) |
 | Все сборки | [GitHub Actions](https://github.com/sovetbaevrs-netizen/interhost-wifi-mini/actions) |
 
-Для загрузки артефакта необходимо войти в GitHub. Выберите **INTERHOST_Network_Pro-Windows**, распакуйте ZIP и запустите `INTERHOST_Network_Pro.exe`. Артефакты GitHub Actions имеют ограниченный срок хранения; на момент обновления документации отдельный релиз 7.0 ещё не опубликован. Для готового EXE не нужны отдельные Python, Speedtest CLI или LibreSpeed.
+Для загрузки артефакта необходимо войти в GitHub. Выберите **INTERHOST_Network_Pro-Windows**, распакуйте ZIP и запустите `INTERHOST_Network_Pro.exe`. Артефакты GitHub Actions имеют ограниченный срок хранения; на момент обновления документации релиз 7.1 публикуется через сборочный workflow после успешного тестирования. Для готового EXE не нужны отдельные Python, Speedtest CLI или LibreSpeed.
 
 ## Что нового в версии 7.0
 
@@ -51,7 +51,7 @@ INTERHOST Network Pro — бесплатная программа с откры�
 - Report Center: ручные и опциональные локальные ежедневные/месячные WAN-отчёты Excel/PDF.
 - Интерактивная карта-реестр клиентов с поиском и открытием карточек; физические связи не выдумываются.
 
-Не реализованы служба Windows, автоматическая установка обновлений, полная локализация и неподтверждённые операции API DHCP reservation/QoS/UPnP/IPv6/Guest/port forwarding. Для таких операций используется штатная веб-панель. Оценка здоровья не подменяется долей онлайн-клиентов.
+Не реализованы служба Windows, автоматическая установка обновлений (скачивание с проверкой SHA-256 GitHub добавлено), полная локализация и неподтверждённые операции API DHCP reservation/QoS/UPnP/IPv6/Guest/port forwarding. Для таких операций используется штатная веб-панель. Оценка доступности 0–100 рассчитывается как средний процент успешных проб по выбранным целям, не менее трёх проб на цель; отображается охват. Это не SLA и не общая оценка всех свойств сети.
 
 ## Основные разделы
 
@@ -144,4 +144,4 @@ Python, Tkinter/ttk, SQLite, Pillow, qrcode, dnspython, keyring, pystray, openpy
 
 ---
 
-**INTERHOST — Network Pro 7.0 Professional Edition**
+**INTERHOST — Network Pro 7.1 Professional Edition**

@@ -23,6 +23,7 @@ class Network71Views:
         ttk.Combobox(line,textvariable=method,values=('ICMP','TCP'),state='readonly',width=6).pack(side='left')
         t=self.table(f,[('name','Устройство',155),('ip','IP / проверка',140),('state','Последний ответ',145),('ms','мс',60),('avail','Доступность 24ч',125),('count','Проб',65)])
         status=tk.StringVar(value='Нет ответа ICMP не доказывает отключение устройства.');ttk.Label(f,textvariable=status,wraplength=730).pack(anchor='w')
+        health=tk.StringVar(value='Оценка доступности: недостаточно проверок.');ttk.Label(f,textvariable=health,wraplength=740).pack(anchor='w')
         busy=[False]
         def refresh():
             if a.cfg['host']!=host or not w.winfo_exists():return
@@ -36,6 +37,8 @@ class Network71Views:
                     if last:state=('Устарело' if time.time()-last[0]>180 else 'Ответ' if last[1]==1 else 'Нет ответа' if last[1]==0 else 'Ошибка проверки')
                     rows.append((id,(r['name'],r['ip']+' / '+r['method']+((':'+str(r['port'])) if r['method']=='TCP' else ''),state,tm.fmt(last[2]) if last else '—',f'{100*s[1]/s[0]:.1f}%' if s[0] and s[1] is not None else '—',s[0])))
                 self.fill(t,rows)
+                score,covered,total=n.health_score(stats,[r['id'] for r in a.cfg.get('availability_targets',[])])
+                health.set(('Оценка доступности за 24ч: '+str(score)+' / 100' if score is not None else 'Оценка доступности: недостаточно проверок')+f' • цели с ≥3 пробами: {covered}/{total}. Не SLA.')
                 w.after(10000,refresh)
             def error(msg):busy[0]=False;status.set(msg);w.after(10000,refresh)
             self.pro_task(w,lambda:(a.availability.latest(host),a.availability.stats(host)),done,error)
@@ -151,9 +154,8 @@ class Network71Views:
         def backup():
             path=filedialog.asksaveasfilename(parent=w,defaultextension='.zip',initialfile='INTERHOST-full-backup.zip',filetypes=[('ZIP','*.zip')])
             if not path:return
-            from mini import BASE
             cfg=copy.deepcopy(a.cfg);status.set('Создание архива…')
-            self.pro_task(w,lambda:n.archive(BASE,path,cfg),lambda _:status.set('Архив сохранён: '+path),status.set)
+            self.pro_task(w,lambda:n.archive(a.traffic_history.path.parent,path,cfg),lambda _:status.set('Архив сохранён: '+path),status.set)
         ttk.Label(f,text='Полная локальная копия: настройки и базы SQLite. Пароли Windows и PIN не включаются. ZIP содержит сведения о локальной сети — храните его безопасно.',wraplength=560).pack(anchor='w',pady=8)
         self.bar(f,[('Сохранить срок',save),('Создать ZIP',backup),('Закрыть',w.destroy)])
 
@@ -173,8 +175,7 @@ class Network71Views:
             end=int(time.time())+1;start=end-days*86400;label='INTERHOST-'+datetime.now().strftime('%Y%m%d-%H%M%S')+'-'+str(days)+'d'
             status.set('Создаём отчёты…');self.pro_task(w,lambda:n.report_files(a.traffic_history,host,start,end,folder,label),lambda r:status.set('Сохранено:\n'+'\n'.join(r)),status.set)
         def open_folder():
-            from mini import BASE
-            folder=BASE/'reports'/host;folder.mkdir(parents=True,exist_ok=True)
+            folder=a.traffic_history.path.parent/'reports'/host;folder.mkdir(parents=True,exist_ok=True)
             import os
             if os.name=='nt':os.startfile(folder)
             else:status.set(str(folder))
@@ -202,3 +203,20 @@ class Network71Views:
             status.set(f'Клиентов в API: {len(a.rows)} • онлайн: {online} • состояние известно: {len(known)}. Доля онлайн не является оценкой здоровья сети.')
         query.trace_add('write',draw);c.bind('<Configure>',draw)
         self.bar(f,[('Обновить',draw),('Мониторинг',lambda:(w.destroy(),self.availability_window())),('Закрыть',w.destroy)]);draw()
+
+    def verified_update_window(self):
+        a=self.app;w,f=self.pro_dialog('Network Update • SHA-256','590x330')
+        ttk.Label(f,text='Проверка EXE из официального GitHub Release. Скачивание только по запросу; файл проверяется по размеру и SHA-256 GitHub. Это контроль целостности, не цифровая подпись издателя. Автоматического запуска нет.',wraplength=540).pack(anchor='w')
+        status=tk.StringVar(value='Получение сведений о релизе…');ttk.Label(f,textvariable=status,wraplength=540).pack(anchor='w',pady=10)
+        asset=[None];busy=[True]
+        def done(result):
+            busy[0]=False;asset[0]=result;status.set('Релиз '+result['tag']+' · '+tm.volume(result['size'])+' · SHA-256 доступен')
+        def error(msg):busy[0]=False;status.set(msg)
+        def download():
+            if busy[0] or not asset[0]:return
+            path=filedialog.asksaveasfilename(parent=w,defaultextension='.exe',initialfile='INTERHOST_Network_Pro-'+asset[0]['tag']+'.exe',filetypes=[('Windows EXE','*.exe')])
+            if not path:return
+            busy[0]=True;status.set('Скачивание и проверка…');current=dict(asset[0])
+            def saved(p):busy[0]=False;status.set('SHA-256 совпал. Сохранён файл: '+p+'\\nЗакройте старую версию перед запуском новой.')
+            self.pro_task(w,lambda:n.download_release(current,path),saved,error)
+        self.bar(f,[('Скачать с проверкой',download),('Закрыть',w.destroy)]);self.pro_task(w,n.release_asset,done,error)
