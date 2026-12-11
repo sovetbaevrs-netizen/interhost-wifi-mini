@@ -16,6 +16,7 @@ from keyboard_tools import install_shortcuts
 import professional_core as pc
 from dashboard import Dashboard
 from telemetry import LiveHistory
+from traffic_history import TrafficHistory
 from smart_tools import Watchdog, health_text
 from discovery import gateways, valid_hosts, switch_profile
 from concurrent.futures import ThreadPoolExecutor
@@ -23,7 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 NAME='INTERHOST Network Pro'; VERSION='7.0'; GROUPS=['Без группы','Дети','Взрослые','Телевизоры','Гости']
 BASE=Path(os.environ.get('LOCALAPPDATA',str(Path.home()/'.local/share')))/'INTERHOST'/'WiFiMini'
 CONFIG=BASE/'settings.json'; SERVICE='INTERHOST.WiFiMini'; RUN_KEY=r'Software\Microsoft\Windows\CurrentVersion\Run'
-DEFAULT={'guard_quarantine':False,'event_rules':[],'check_updates':False,'pin_lock':{},'oui':{},'watch_enabled':True,'watch_notify':True,'watch_minutes':5,'watch_low_speed':10,'rate_unit':'bit/s','profiles':{},'speed_auto':True,'speed_engine':'auto','speed_servers':{},'client_columns':[],'auth_mode':'auto','allow_local_cert':False,'host':'192.168.1.1','remember':False,'autostart':False,'top':False,'dark':True,'notify':True,'auto':True,'identify':True,'devices':{},'rules':[],'timers':{},'owned':{},'skip':{},'history':[],'groups':GROUPS}
+DEFAULT={'traffic_recording':True,'guard_quarantine':False,'event_rules':[],'check_updates':False,'pin_lock':{},'oui':{},'watch_enabled':True,'watch_notify':True,'watch_minutes':5,'watch_low_speed':10,'rate_unit':'bit/s','profiles':{},'speed_auto':True,'speed_engine':'auto','speed_servers':{},'client_columns':[],'auth_mode':'auto','allow_local_cert':False,'host':'192.168.1.1','remember':False,'autostart':False,'top':False,'dark':True,'notify':True,'auto':True,'identify':True,'devices':{},'rules':[],'timers':{},'owned':{},'skip':{},'history':[],'groups':GROUPS}
 
 def save(cfg):
     BASE.mkdir(parents=True,exist_ok=True); temp=CONFIG.with_suffix('.tmp'); temp.write_text(json.dumps(cfg,ensure_ascii=False,indent=2),encoding='utf-8'); os.replace(temp,CONFIG)
@@ -75,7 +76,7 @@ def speed_text(data,unit='bit/s'):
 class App:
     def __init__(self,root,cfg,*,startup_setup=True):
         self.root=root; self.cfg=cfg; self.router=None; self.rows=[]; self.busy=False; self.connected=False; self.last=0; self.next_auto=0; self.events=queue.Queue(); self.results=queue.Queue(); self.tray=None; self.seen_session=False; self.online_seen=set(); self.retry_at=0; self.retry_login=None; self.closing=False; self.connection_window=None; self.startup_pending=startup_setup
-        self.panel=None;self.panel_callback=None;self.monitor=Monitor(History(BASE/'speed.sqlite3'),lambda host,msg:self.events.put(lambda:self.speed_done(host,msg)));self.speed_last_prune=0;BASE.mkdir(parents=True,exist_ok=True);self.live_history=LiveHistory(BASE/'live.sqlite3');self.watchdog=Watchdog(BASE/'watch.sqlite3',lambda host,v:self.events.put(lambda:self.watch_done(host,v)));self.watch_outages={};self.watch_alerted=set();self.recovery_since={};self.recovery_sample={};self.notifier=Notifier();self.telegram_token='';self.telegram_chat='';self.last_backup=0;self.rule_cooldowns={}
+        self.panel=None;self.panel_callback=None;self.monitor=Monitor(History(BASE/'speed.sqlite3'),lambda host,msg:self.events.put(lambda:self.speed_done(host,msg)));self.speed_last_prune=0;BASE.mkdir(parents=True,exist_ok=True);self.live_history=LiveHistory(BASE/'live.sqlite3');self.traffic_history=TrafficHistory(BASE/'traffic.sqlite3');self.traffic_due=0;self.traffic_record_error='';self.watchdog=Watchdog(BASE/'watch.sqlite3',lambda host,v:self.events.put(lambda:self.watch_done(host,v)));self.watch_outages={};self.watch_alerted=set();self.recovery_since={};self.recovery_sample={};self.notifier=Notifier();self.telegram_token='';self.telegram_chat='';self.last_backup=0;self.rule_cooldowns={}
         root.title(NAME+' '+VERSION); root.geometry('390x480'); root.minsize(360,390); root.protocol('WM_DELETE_WINDOW',self.hide); root.withdraw(); self.identity_pool=ThreadPoolExecutor(max_workers=3,thread_name_prefix='identity'); self.identity_pending=set(); self.identity_cache={}; self.identity_host=cfg['host']; self.identity_epoch=0
         try: root.iconphoto(True,self._tk_icon())
         except Exception: pass
@@ -492,8 +493,12 @@ class App:
         try: kind,ok,result=self.results.get_nowait()
         except queue.Empty:pass
         else:
-            self.busy=False; self.last=time.monotonic()
-            if kind=='panel':
+            self.busy=False
+            if kind!='traffic_sample':self.last=time.monotonic()
+            if kind=='traffic_sample':
+                self.traffic_record_error='' if ok else str(result)
+                if self.panel and self.panel.exists():self.panel.traffic_sample_finished(ok)
+            elif kind=='panel':
                 callback=self.panel_callback;self.panel_callback=None
                 if callback:callback(ok,result)
             elif ok:
@@ -504,7 +509,7 @@ class App:
                         else:credential(r.host,delete=True)
                     except Exception:
                         if self.cfg['remember']: self.cfg['remember']=False; self.status.set('Подключено; пароль не сохранён')
-                    if oldhost!=r.host:self.seen_session=False;self.online_seen=set()
+                    if oldhost!=r.host:self.seen_session=False;self.online_seen=set();self.traffic_due=0;self.traffic_record_error=''
                     self.rebuild_tabs();self.select_tab('Все');self.accept_rows(rows); self.log('Подключение к '+r.host);
                     if self.panel and self.panel.exists():self.panel.reset_router()
                 elif kind=='refresh':
@@ -586,6 +591,8 @@ class App:
             self.connect(*self.retry_login)
         elif self.router and not self.busy:
             if not self.connected and now>=self.retry_at:self.refresh()
+            elif self.connected and self.cfg.get('traffic_recording',True) and now>=self.traffic_due:
+                self.traffic_due=now+60;r=self.router;self.submit('traffic_sample',lambda:self.traffic_history.collect(r))
             elif self.connected and (self.cfg['auto'] or self.cfg['timers'] or self.cfg['owned'] or self.cfg['rules'] or any(x.get('guard_block') for x in self.cfg['devices'].values())) and now-self.last>=10:self.refresh()
             elif self.connected:self.automate()
         self.root.after(1000,self.tick)

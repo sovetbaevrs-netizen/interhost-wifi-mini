@@ -16,8 +16,9 @@ from router import RouterError,local_address
 from v6_views import ViewsV6
 from views_v61 import Views61
 from professional_views import ProfessionalViews
+from traffic_views import TrafficViews
 
-class Dashboard(ProfessionalViews,Views61,ViewsV6):
+class Dashboard(TrafficViews,ProfessionalViews,Views61,ViewsV6):
     def __init__(self,app,embedded=False):
         self.app=app;self.embedded=embedded;self.window=w=app.root if embedded else app.dialog();self.nodes=[];self.candidates=[];self.radios={};self.mesh_mac=None;self.wifi_data=None;self.client_map={};self.refresh_plan=RefreshPlan();self.diag_busy=False;self.diag_serial=0;self.cache={};self.last_draw={};self.over_data={};self.traffic_rows=[];self.live_rows=[];self.over_test_rows=[];self.over_draw_pending=None;self.connection_rows=[]
         if not embedded:w.title('INTERHOST NETWORK PRO');w.geometry('900x620');w.minsize(780,510)
@@ -49,14 +50,14 @@ class Dashboard(ProfessionalViews,Views61,ViewsV6):
             t=getattr(self,name,None)
             if t:self.fill(t,[])
         self.client_filter.set('Все');self.client_type.set(dt.FILTER_ALL);self.client_query.set('');self.update_clients();self.update_speed();self.topology_data=None;self.topo_canvas.delete('all')
-        self.over_data={};self.traffic_rows=[];self.rate_unit.set(self.app.cfg.get('rate_unit','bit/s'));self.fill(self.traffic,[]);self.traffic_summary.set('Ожидание данных');self.render_over();self.draw_traffic()
+        self.over_data={};self.traffic_rows=[];self.rate_unit.set(self.app.cfg.get('rate_unit','bit/s'));self.fill(self.traffic,[]);self.traffic_summary.set('Ожидание данных');self.traffic_reset_analytics();self.render_over();self.draw_traffic()
         for t in (self.over,self.security_text,self.sec_detail,self.diag):self.fill(t,[])
         self.security_summary.set('Ожидание данных');self.diag_summary.set('Ожидание проверки')
         self.refresh_logs();self.refresh_children();self.refresh_plan.select(self.current_page(),time.monotonic(),True);self.auto_refresh()
     def exists(self):return bool(self.base.winfo_exists())
     def tick(self):
         if not self.exists() or self.app.closing:return
-        self.auto_refresh();
+        self.auto_refresh();self.traffic_analytics_refresh_if_visible()
         if self.current_page()=='Обзор' and self.base.winfo_ismapped():self.draw_live()
         self.window.after(1000,self.tick)
     def tab_changed(self,e=None):
@@ -210,7 +211,8 @@ class Dashboard(ProfessionalViews,Views61,ViewsV6):
     def focus_search(self):
         page=self.current_page()
         if page=='Журналы':entry=self.log_search_entry
-        elif page=='Трафик':entry=self.traffic_search_entry
+        elif page=='Трафик':
+            self.traffic_book.select(0);entry=self.traffic_search_entry
         else:
             if page!='Устройства':self.select('Устройства')
             entry=self.client_search_entry
@@ -333,8 +335,9 @@ class Dashboard(ProfessionalViews,Views61,ViewsV6):
         a=self.app
         p=self.pages['Топология'];ttk.Label(p,text='Карта сети • подтверждённые данные Mesh',font=('Segoe UI',14,'bold')).pack(anchor='w');self.topo_canvas=tk.Canvas(p,bg='#18292D',highlightthickness=0);self.topo_canvas.pack(fill='both',expand=True);self.topo_canvas.bind('<Configure>',lambda e:self.draw_topology(self.topology_data) if hasattr(self,'topology_data') and self.topology_data else None);self.bar(p,[('Получить карту',lambda:self.work(api.topology,self.draw_topology)),('Mesh',lambda:self.select('Mesh'))])
         p=self.pages['Дети'];ttk.Label(p,text='Родительский контроль',font=('Segoe UI',14,'bold')).pack(anchor='w');self.child_text=self.text(p);self.bar(p,[('Отключить детей',lambda:a.group_action('Дети',False)),('Включить детей',lambda:a.group_action('Дети',True)),('Расписание',a.schedule_window),('Режимы',a.modes),('Изменить группы',lambda:self.select('Устройства')),('Обновить',self.refresh_children),('Правила уведомлений',self.watch_window)])
-        p=self.pages['Трафик'];ttk.Label(p,text='Трафик устройств',font=('Segoe UI',14,'bold')).pack(anchor='w');self.traffic_summary=tk.StringVar(value='Ожидание данных');ttk.Label(p,textvariable=self.traffic_summary,wraplength=650).pack(anchor='w');line=ttk.Frame(p);line.pack(fill='x');ttk.Label(line,text='Единицы скорости API:').pack(side='left');self.rate_unit=tk.StringVar(value=a.cfg.get('rate_unit','bit/s'));cb=ttk.Combobox(line,textvariable=self.rate_unit,values=['bit/s','B/s'],width=8,state='readonly');cb.pack(side='left',padx=5);cb.bind('<<ComboboxSelected>>',lambda e:self.change_unit());ttk.Label(p,text='Счётчики объёма: накопительные, период неизвестен. Единицы скорости уточните по веб-панели.',style='Muted.TLabel',wraplength=600).pack(anchor='w');self.bar(p,[('Экспорт CSV',self.export_traffic),('История скорости',lambda:self.select('Скорость')),('Обновить',lambda:self.work(self.read_traffic,self.show_traffic))]);self.traffic_graph=tk.Canvas(p,height=125,highlightthickness=0);self.traffic_graph.pack(fill='x',pady=4);self.traffic_graph.bind('<Configure>',lambda e:self.draw_traffic());self.traffic_search=tk.StringVar();self.traffic_search_entry=ttk.Entry(line,textvariable=self.traffic_search,width=13);self.traffic_search_entry.pack(side='right');ttk.Label(line,text='Поиск:').pack(side='right',padx=3);self.traffic=self.table(p,[('name','Устройство',155),('ip','IP',115),('mac','MAC',135),('d','↓ Мбит/с',80),('u','↑ Мбит/с',80),('totald','Получено',100),('totalu','Отправлено',100),('online','Время в сети',100),('signal','Сигнал (API)',95),('status','Статус',85)]);self.traffic_search.trace_add('write',lambda *args:self.render_traffic_table());self.traffic_sort=('down',True)
+        traffic_page=self.pages['Трафик'];self.traffic_book=ttk.Notebook(traffic_page);self.traffic_book.pack(fill='both',expand=True);p=ttk.Frame(self.traffic_book,padding=4);analytics=ttk.Frame(self.traffic_book,padding=5);self.traffic_book.add(p,text='Текущий трафик');self.traffic_book.add(analytics,text='Аналитика за период');ttk.Label(p,text='Трафик устройств',font=('Segoe UI',14,'bold')).pack(anchor='w');self.traffic_summary=tk.StringVar(value='Ожидание данных');ttk.Label(p,textvariable=self.traffic_summary,wraplength=650).pack(anchor='w');line=ttk.Frame(p);line.pack(fill='x');ttk.Label(line,text='Единицы скорости API:').pack(side='left');self.rate_unit=tk.StringVar(value=a.cfg.get('rate_unit','bit/s'));cb=ttk.Combobox(line,textvariable=self.rate_unit,values=['bit/s','B/s'],width=8,state='readonly');cb.pack(side='left',padx=5);cb.bind('<<ComboboxSelected>>',lambda e:self.change_unit());ttk.Label(p,text='Счётчики объёма: накопительные, период неизвестен. Единицы скорости уточните по веб-панели.',style='Muted.TLabel',wraplength=600).pack(anchor='w');self.bar(p,[('Экспорт CSV',self.export_traffic),('Полный анализ',lambda:self.traffic_book.select(analytics)),('История скорости',lambda:self.select('Скорость')),('Обновить',lambda:self.work(self.read_traffic,self.show_traffic))]);self.traffic_graph=tk.Canvas(p,height=125,highlightthickness=0);self.traffic_graph.pack(fill='x',pady=4);self.traffic_graph.bind('<Configure>',lambda e:self.draw_traffic());self.traffic_search=tk.StringVar();self.traffic_search_entry=ttk.Entry(line,textvariable=self.traffic_search,width=13);self.traffic_search_entry.pack(side='right');ttk.Label(line,text='Поиск:').pack(side='right',padx=3);self.traffic=self.table(p,[('name','Устройство',155),('ip','IP',115),('mac','MAC',135),('d','↓ Мбит/с',80),('u','↑ Мбит/с',80),('totald','Получено',100),('totalu','Отправлено',100),('online','Время в сети',100),('signal','Сигнал (API)',95),('status','Статус',85)]);self.traffic_search.trace_add('write',lambda *args:self.render_traffic_table());self.traffic_sort=('down',True)
         for k in ('name','ip','mac','d','u','totald','totalu','online','signal','status'):self.traffic.heading(k,command=lambda k=k:self.sort_traffic(k))
+        self.build_traffic_analytics(analytics);self.traffic_book.bind('<<NotebookTabChanged>>',lambda e:self.traffic_analytics_refresh_if_visible(),add='+')
         self.security_page(self.pages['Безопасность'])
         self.diag_page(self.pages['Диагностика'])
         self.journal_page(self.pages['Журналы'])
