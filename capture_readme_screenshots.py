@@ -60,6 +60,8 @@ def main():
             app.meta(f'02:00:00:00:00:{i}').update(device_type=category,group=group,fav=i in (20,21),owner='Демо' if i==21 else '',location='Кабинет' if i==21 else '')
         app.rebuild_tabs();app.render()
         p=app.panel
+        from smoke_input_styles import check
+        check(root,app.style)
         root.geometry('1280x800+100+70');root.update()
         now=time.time()
         for i in range(12):

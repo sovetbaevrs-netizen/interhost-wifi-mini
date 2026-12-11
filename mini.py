@@ -7,7 +7,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog
 from router import Router, RouterError, local_address, MAC_RE
 from automation import plan, manual_confirm, target, minute
-from modern_ui import Chrome, Dialog, center, round_window, rounded_styles, GlobalHotkey, message, integer_dialog
+from modern_ui import Chrome, Dialog, center, round_window, rounded_styles, input_styles, GlobalHotkey, message, integer_dialog
 from identity import resolve_name, quality, local_ipv4
 from speed_monitor import History, Monitor
 import device_types as dt
@@ -330,6 +330,7 @@ class App:
             st.configure(name+'.TButton',background=color,foreground='white',borderwidth=0,padding=(5,3),font=('Segoe UI',9,'bold'));st.map(name+'.TButton',background=[('disabled',border),('active',hover)],foreground=[('disabled',muted)])
         st.configure('TNotebook',background=bg,borderwidth=0);st.configure('TNotebook.Tab',background=field,foreground=fg,padding=(7,4));st.map('TNotebook.Tab',background=[('selected','#016660'),('active',border)],foreground=[('selected','white')]);st.configure('Horizontal.TProgressbar',troughcolor=border,background='#168F82',bordercolor=border,lightcolor='#168F82',darkcolor='#168F82');
         rounded_styles(self.root,st,dark)
+        input_styles(self.root,st,dark)
         self.tab_canvas.configure(bg=bg);self.tab_canvas.configure(height=max(25,self.tab_inner.winfo_reqheight()+2));self.draw_signal()
         self.tree.tag_configure('blocked',foreground='#FFAAA3' if dark else '#A83935');self.tree.tag_configure('allowed',foreground='#8CDBB4' if dark else '#147546');self.tree.tag_configure('unknown',foreground=muted)
     def rebuild_tabs(self):

@@ -64,6 +64,58 @@ def rounded_styles(root,style,dark):
         target='TButton' if name=='Soft' else name+'.TButton'
         style.layout(target,[(element,{'sticky':'nsew','children':[('Button.padding',{'sticky':'nsew','children':[('Button.focus',{'sticky':'nsew','children':[('Button.label',{'sticky':'nsew'})]})]})]})]);style.configure(target,foreground=text,background=bg,padding=(5,2),width=0,font=('Segoe UI',9,'bold'));style.map(target,background=[('active',bg),('disabled',bg)])
 
+def input_styles(root,style,dark):
+    """Override clam's state-specific pale defaults, including popup lists."""
+    bg='#101C20' if dark else '#F3F6F5'
+    fg='#E8F3F1' if dark else '#172C31'
+    field='#18292D' if dark else '#FFFFFF'
+    border='#304247' if dark else '#DCE5E4'
+    muted='#A5B9BB' if dark else '#52696E'
+    accent='#016660'
+    focus='#28B8A6' if dark else accent
+    disabled='#1B3034' if dark else '#E4ECEA'
+    for name in ('TEntry','TCombobox','TSpinbox'):
+        style.configure(name,background=field,fieldbackground=field,foreground=fg,
+                        bordercolor=border,lightcolor=border,darkcolor=border,
+                        insertcolor=fg,selectbackground=accent,selectforeground='#FFFFFF',
+                        arrowcolor=focus)
+        style.map(name,
+                  fieldbackground=[('disabled',disabled),('readonly',field),('!disabled',field)],
+                  foreground=[('disabled',muted),('readonly',fg),('!disabled',fg)],
+                  background=[('disabled',disabled),('pressed',border),('active',border),('!disabled',field)],
+                  bordercolor=[('disabled',border),('focus',focus),('!focus',border)],
+                  lightcolor=[('focus',focus),('!focus',border)],
+                  darkcolor=[('focus',focus),('!focus',border)],
+                  arrowcolor=[('disabled',muted),('!disabled',focus)],
+                  selectbackground=[('readonly',field),('!readonly',accent)],
+                  selectforeground=[('readonly',fg),('!readonly','#FFFFFF')])
+    for name in ('TCheckbutton','TRadiobutton'):
+        style.configure(name,background=bg,foreground=fg,indicatorbackground=field,
+                        indicatorforeground='#FFFFFF',upperbordercolor=border,lowerbordercolor=border)
+        style.map(name,
+                  background=[('!disabled',bg)],
+                  foreground=[('disabled',muted),('!disabled',fg)],
+                  indicatorbackground=[('disabled',disabled),('selected',accent),
+                                       ('alternate',accent),('pressed',border),('!selected',field)],
+                  indicatorforeground=[('disabled',muted),('!disabled','#FFFFFF')])
+    # ttk's popup contains a classic Tk Listbox, not a themed widget.
+    options={'background':field,'foreground':fg,'selectBackground':accent,
+             'selectForeground':'#FFFFFF','highlightBackground':border,
+             'highlightColor':focus}
+    for key,value in options.items():
+        root.option_add('*TCombobox*Listbox.'+key,value,80)
+    # An already-created popup doesn't re-read the option database on theme
+    # changes. Recolour existing popup Listboxes without opening them.
+    def walk(path):
+        for child in root.tk.splitlist(root.tk.call('winfo','children',path)):
+            if str(child).endswith('.popdown.f.l') and root.tk.call('winfo','class',child)=='Listbox':
+                root.tk.call(child,'configure','-background',field,'-foreground',fg,
+                             '-selectbackground',accent,'-selectforeground','#FFFFFF',
+                             '-highlightbackground',border,'-highlightcolor',focus)
+            else:
+                walk(child)
+    walk(str(root))
+
 class GlobalHotkey:
     """Dedicated Windows message thread; no keyboard hooks or keystroke logging."""
     def __init__(self,events,callback):
